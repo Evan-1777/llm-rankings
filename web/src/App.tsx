@@ -17,6 +17,7 @@ import { ConfirmProvider } from "./components/Confirm";
 import { useDocumentTitle } from "./lib/useDocumentTitle";
 import { DisplayPreferencesProvider, useDisplayPreferences } from "./preferences/DisplayPreferences";
 import { Compare } from "./pages/Compare";
+import { DimensionAxis } from "./pages/DimensionAxis";
 import { Login } from "./pages/Login";
 import { Maintenance } from "./pages/Maintenance";
 import { ModelDetail } from "./pages/ModelDetail";
@@ -119,6 +120,14 @@ const router = createBrowserRouter([
         element: (
           <RequireAdmin>
             <Workbench />
+          </RequireAdmin>
+        ),
+      },
+      {
+        path: "/workbench/dimensions/:dimensionId",
+        element: (
+          <RequireAdmin>
+            <DimensionAxis />
           </RequireAdmin>
         ),
       },

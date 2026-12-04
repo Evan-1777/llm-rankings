@@ -50,6 +50,7 @@ export function Workbench() {
   const [modelOpen, setModelOpen] = useState(false);
   const [sort, setSort] = useState<SortState>(INITIAL_SORT);
   const [editing, setEditing] = useState(false);
+  const [axisMode, setAxisMode] = useState(false);
   const [draft, setDraft] = useState<QuickEditDraft>({});
   const [baseline, setBaseline] = useState<QuickEditBaseline>({});
   const [saving, setSaving] = useState(false);
@@ -88,6 +89,7 @@ export function Workbench() {
   };
 
   const startEditing = () => {
+    setAxisMode(false);
     const next = createQuickEdit(models, dimensions);
     setDraft(next.draft);
     setBaseline(next.baseline);
@@ -250,6 +252,24 @@ export function Workbench() {
               </th>
               {dimensions.map((dimension) => {
                 const key = `dim-${dimension.id}`;
+                if (axisMode) {
+                  return (
+                    <th key={dimension.id} scope="col" className={`${styles.th} ${styles.alignRight}`}>
+                      <button
+                        type="button"
+                        className={styles.axisEntryBtn}
+                        aria-label={`进入 ${dimension.name} 轴评分`}
+                        onClick={() => navigate(`/workbench/dimensions/${dimension.id}`)}
+                      >
+                        <span className={styles.axisEntryLabel}>
+                          <Icon name="arrowRight" size={11} className={styles.axisEntryArrow} />
+                          {dimension.name}
+                        </span>
+                        <span className={styles.axisEntrySub}>权重 {dimension.weight}</span>
+                      </button>
+                    </th>
+                  );
+                }
                 return (
                   <th
                     key={dimension.id}
@@ -386,6 +406,8 @@ export function Workbench() {
         <div className={styles.toolbarStart}>
           {editing ? (
             <span className={styles.modeLabel}>快捷编辑 / 保存后刷新排行</span>
+          ) : axisMode ? (
+            <span className={styles.modeLabel}>轴评分 / 选择维度列进入标尺</span>
           ) : (
             <Button onClick={() => navigate("/settings?tab=dimensions")}>
               <Icon name="settings" size={14} />
@@ -395,17 +417,27 @@ export function Workbench() {
         </div>
         <div className={styles.toolbarActions}>
           {canQuickEdit ? (
-            <Button
-              ref={toggleRef}
-              aria-pressed={editing}
-              disabled={saving}
-              onClick={() => {
-                if (editing) void requestExit();
-                else startEditing();
-              }}
-            >
-              快捷编辑
-            </Button>
+            <>
+              <Button
+                aria-pressed={axisMode}
+                disabled={editing || saving}
+                onClick={() => setAxisMode((current) => !current)}
+              >
+                <Icon name="axis" size={14} />
+                轴评分
+              </Button>
+              <Button
+                ref={toggleRef}
+                aria-pressed={editing}
+                disabled={saving}
+                onClick={() => {
+                  if (editing) void requestExit();
+                  else startEditing();
+                }}
+              >
+                快捷编辑
+              </Button>
+            </>
           ) : null}
           {!editing ? (
             <Button variant="primary" onClick={() => setModelOpen(true)}>

@@ -43,6 +43,10 @@ const icons = {
     </>
   ),
   logout: <path d="M6 3H3v10h3M9.5 5.5 12 8l-2.5 2.5M5.5 8H12" />,
+  pin: <path d="M5.5 2.5h5M6 2.5v3.6L4.2 8.5h7.6L10 6.1V2.5M8 8.5v5" />,
+  undo: <path d="M3 6.5h6.5a3.5 3.5 0 0 1 0 7H7M5.5 4 3 6.5 5.5 9" />,
+  redo: <path d="M13 6.5H6.5a3.5 3.5 0 0 0 0 7H9M10.5 4 13 6.5 10.5 9" />,
+  axis: <path d="M4.5 2.5v11M4.5 4h3M4.5 8h4.5M4.5 12h3M11.5 4.5h2M11.5 8h2M11.5 11.5h2" />,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof icons;

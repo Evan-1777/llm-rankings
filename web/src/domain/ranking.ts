@@ -272,7 +272,10 @@ function rowValue(
   return value == null ? null : value;
 }
 
-function compareNames(a: RankRow, b: RankRow): number {
+export function compareNames(
+  a: Pick<RankRow, "name" | "slug">,
+  b: Pick<RankRow, "name" | "slug">,
+): number {
   // Match the Go ordering (lowercased UTF-8 byte order, then slug) instead of
   // Chinese locale collation, or the preview rank can differ from the saved one.
   const an = a.name.toLowerCase();
