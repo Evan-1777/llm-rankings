@@ -321,6 +321,68 @@ export function placeModelOnAxis(
   };
 }
 
+export interface NeighborDeltas {
+  leftSlug: string | null;
+  leftDelta: number | null;
+  rightSlug: string | null;
+  rightDelta: number | null;
+  tiedWith: string[];
+}
+
+export function snapAxisScore(
+  rawScore: number,
+  shiftKey: boolean,
+  existingScores?: Record<string, number>,
+  excludeSlug?: string,
+): { score: number; tiedSlugs: string[] } {
+  const safe = Number.isFinite(rawScore) ? Math.max(0, rawScore) : 0;
+  const stepTenths = shiftKey ? 5 : 1;
+  const snappedTenths = Math.max(0, Math.round((safe * 10) / stepTenths) * stepTenths);
+  const tiedSlugs: string[] = [];
+  if (existingScores) {
+    for (const [slug, value] of Object.entries(existingScores)) {
+      if (slug === excludeSlug) continue;
+      if (value != null && Number.isFinite(value) && toTenths(value) === snappedTenths) {
+        tiedSlugs.push(slug);
+      }
+    }
+  }
+  return { score: fromTenths(snappedTenths), tiedSlugs };
+}
+
+export function placeModelAtScore(
+  state: AxisState,
+  slug: string,
+  rawScore: number,
+  modelMeta?: AxisModelMeta,
+): AxisState {
+  if (!Number.isFinite(rawScore) || rawScore < 0) return state;
+  const score = fromTenths(toTenths(rawScore));
+  const nextScores = { ...state.scores, [slug]: score };
+  const nextSkips = { ...state.skips, [slug]: false };
+  const active = state.order.includes(slug) ? state.order : [...state.order, slug];
+  return {
+    ...state,
+    order: sortOrderByScore(active, nextScores, modelMeta),
+    scores: nextScores,
+    skips: nextSkips,
+  };
+}
+
+export function computeNeighborDeltas(state: AxisState, slug: string): NeighborDeltas {
+  const idx = state.order.indexOf(slug);
+  if (idx === -1 || state.scores[slug] == null) {
+    return { leftSlug: null, leftDelta: null, rightSlug: null, rightDelta: null, tiedWith: [] };
+  }
+  const selfTenths = toTenths(state.scores[slug]);
+  const leftSlug = idx + 1 < state.order.length ? state.order[idx + 1] : null;
+  const rightSlug = idx - 1 >= 0 ? state.order[idx - 1] : null;
+  const leftDelta = leftSlug != null ? fromTenths(selfTenths - toTenths(state.scores[leftSlug])) : null;
+  const rightDelta = rightSlug != null ? fromTenths(toTenths(state.scores[rightSlug]) - selfTenths) : null;
+  const tiedWith = state.order.filter((other) => other !== slug && toTenths(state.scores[other]) === selfTenths);
+  return { leftSlug, leftDelta, rightSlug, rightDelta, tiedWith };
+}
+
 export function removeModelFromAxis(state: AxisState, slug: string, markSkip: boolean): AxisState {
   const nextScores = { ...state.scores };
   delete nextScores[slug];

@@ -1,11 +1,12 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { api, errorMessage } from "../api/client";
+import { ApiError, api, errorMessage } from "../api/client";
 import type { RankingDimension, RankingModel } from "../api/types";
 import { Button, IconButton } from "../components/Button";
 import { DetailDrawer, type DetailTarget } from "../components/DetailDrawer";
 import { DimensionScore } from "../components/DimensionScore";
 import scoreStyles from "../components/DimensionScore.module.css";
+import { EditionSwitcher } from "../components/EditionSwitcher";
 import { Icon } from "../components/Icons";
 import { ModelDialog } from "../components/ModelDialog";
 import { PageHeading } from "../components/PageHeading";
@@ -123,21 +124,28 @@ function ColumnHead({
 }
 
 export function Rankings() {
-  useDocumentTitle("综合排行");
-  const { data, loading, error, reload } = useAsyncData((signal) => api.rankings(false, signal), []);
   const session = useSession();
-  const { dimensionScoreEmphasis, scorePercentageMode, scorePercentageMaxMode, rankingNotes } = useDisplayPreferences();
+  const { dimensionScoreEmphasis, scorePercentageMode, scorePercentageMaxMode } = useDisplayPreferences();
   const displayMode = { percentage: scorePercentageMode, maxShare: scorePercentageMaxMode };
   const toast = useToast();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
+  const editionParam = params.get("edition")?.trim() || undefined;
+  const { data, loading, error, reload } = useAsyncData(
+    (signal) => api.rankings(false, signal, editionParam),
+    [editionParam],
+  );
   const [scoreTarget, setScoreTarget] = useState<RankingModel | null>(null);
   const [modelOpen, setModelOpen] = useState(false);
   const [detail, setDetail] = useState<DetailTarget | null>(null);
   const [exporting, setExporting] = useState(false);
 
+  const activeEditionSlug = data?.edition?.slug ?? editionParam;
+  useDocumentTitle(data?.edition ? `${data.edition.name} · 综合排行` : "综合排行");
+
   const dimensions = data?.dimensions ?? [];
   const models = data?.models ?? [];
+  const rankingNotes = data?.edition?.rankingNotes ?? "";
   // "已评分" means at least one rated, weighted, non-skipped dimension, matching
   // the bootstrap summary and the workbench column.
   const scoredCount = models.filter((model) => model.scoredCount > 0).length;
@@ -204,7 +212,30 @@ export function Rankings() {
     void session.refresh();
   };
 
-  const openSettings = () => navigate("/settings?tab=dimensions");
+  const openSettings = () => {
+    const query = activeEditionSlug ? `&edition=${encodeURIComponent(activeEditionSlug)}` : "";
+    navigate(`/settings?tab=dimensions${query}`);
+  };
+
+  const selectEdition = (slug: string) => {
+    setDetail(null);
+    const next = new URLSearchParams(params);
+    next.set("edition", slug);
+    next.delete("sort");
+    next.delete("dir");
+    next.delete("compare");
+    setParams(next);
+  };
+
+  const resetToDefaultEdition = () => {
+    setDetail(null);
+    const next = new URLSearchParams(params);
+    next.delete("edition");
+    next.delete("sort");
+    next.delete("dir");
+    next.delete("compare");
+    setParams(next);
+  };
 
   const exportImage = async () => {
     if (!data || exporting) return;
@@ -231,27 +262,49 @@ export function Rankings() {
         ? "相对强度 / 100% = 最强"
         : "相对强度 / 需至少两个不同分值";
 
+  const editionQuery = activeEditionSlug ? `?edition=${encodeURIComponent(activeEditionSlug)}` : "";
+
   let content: ReactNode;
   if ((loading && !data) || session.loading) {
     content = <PageLoading label="正在加载排行" />;
   } else if (error) {
-    content = <ErrorState error={error} onRetry={reload} />;
+    if (error instanceof ApiError && error.status === 404 && editionParam) {
+      content = (
+        <EmptyState title="期次不存在或未公开" text="该期次可能已删除、改为草稿或链接地址有误。">
+          <Button variant="primary" onClick={resetToDefaultEdition}>
+            返回默认榜单
+          </Button>
+        </EmptyState>
+      );
+    } else {
+      content = <ErrorState error={error} onRetry={reload} />;
+    }
   } else if (data) {
-    const activeSessionDimensions = session.dimensions.filter((dimension) => !dimension.archivedAt);
-    const numericSessionDimensions = activeSessionDimensions.filter((dimension) => !dimension.textMode);
-    if (dimensions.length === 0) {
-      const onlyText = activeSessionDimensions.length > 0 && numericSessionDimensions.length === 0;
+    if (data.edition == null) {
+      content = session.authenticated ? (
+        <EmptyState
+          title={session.editions.length === 0 ? "尚未创建期次" : "暂无已公开期次"}
+          text={
+            session.editions.length === 0
+              ? "先在设置中创建第一个榜单期次，再配置维度与参评模型。"
+              : "当前所有期次均处于草稿状态，公开后访客即可浏览。"
+          }
+        >
+          <Button variant="primary" onClick={() => navigate("/settings?tab=editions")}>
+            前往期次设置
+          </Button>
+        </EmptyState>
+      ) : (
+        <EmptyState title="暂无已公开榜单" text="管理员发布榜单期次后，这里将展示完整排行。" />
+      );
+    } else if (dimensions.length === 0) {
       content = (
         <EmptyState
-          title={onlyText ? "暂无参与排行的维度" : "尚未创建维度"}
+          title="暂无参与排行的维度"
           text={
-            onlyText
-              ? session.authenticated
-                ? "文字维度不参与排行；启用数值维度并设置权重后会在这里展开。"
-                : "管理员尚未启用参与排行的数值维度。"
-              : session.authenticated
-                ? "排行需要维度与权重，先在设置中创建第一个维度。"
-                : "管理员尚未配置维度与权重。"
+            session.authenticated
+              ? "本期尚未启用参与排行的数值维度，在设置中添加或恢复维度后会在这里展开。"
+              : "管理员尚未启用本期的排行维度。"
           }
         >
           {session.authenticated ? (
@@ -355,7 +408,7 @@ export function Rankings() {
                         <span className={`${styles.rank} ${model.rank === 1 ? styles.topRank : ""}`}>{rankLabel(model.rank)}</span>
                       </td>
                       <td className={`${styles.td} ${styles.modelCell}`}>
-                        <Link to={`/models/${model.slug}`} className={styles.modelName}>
+                        <Link to={`/models/${model.slug}${editionQuery}`} className={styles.modelName}>
                           {model.name}
                         </Link>
                         <span className={styles.vendor}>{model.vendor || "—"}</span>
@@ -429,13 +482,14 @@ export function Rankings() {
     content = null;
   }
 
-  const dimensionCount = data ? dimensions.length : session.counts.dimensions;
-  const modelCount = data ? models.length : session.counts.models;
-  const scored = data ? scoredCount : session.counts.scoredModels;
+  const canUseSessionCounts = !editionParam || editionParam === session.defaultEditionSlug;
+  const dimensionCount = data ? dimensions.length : canUseSessionCounts ? session.counts.dimensions : 0;
+  const modelCount = data ? models.length : canUseSessionCounts ? session.counts.models : 0;
+  const scored = data ? scoredCount : canUseSessionCounts ? session.counts.scoredModels : 0;
 
   return (
     <div className={`shell page-enter ${compareSlugs.length > 0 ? styles.pageWithBar : ""}`}>
-      <PageHeading kicker={monthKicker(session.now, "排行")} title="综合排行">
+      <PageHeading kicker={monthKicker(session.now, "排行")} title={data?.edition?.name ?? "综合排行"}>
         <div className={ui.stats}>
           <div className={ui.statsTop}>
             <span>{dimensionCount} 个维度</span>
@@ -450,7 +504,13 @@ export function Rankings() {
 
       <div className={styles.billHead}>
         <div className={styles.billIntro}>
-          <p className={ui.sectionLabel}>当前榜单</p>
+          <EditionSwitcher
+            editions={session.editions}
+            value={activeEditionSlug}
+            onChange={selectEdition}
+            showStatusTags={session.authenticated}
+          />
+          {data?.edition && !data.edition.published ? <span className={styles.draftBadge}>未公开草稿</span> : null}
           <span className={ui.sectionMeta}>{compositeNote} · 跳过维度按该维度 60% 中位分计入</span>
           {dimensionScoreEmphasis ? (
             <span className={ui.legend}>
@@ -462,11 +522,16 @@ export function Rankings() {
           ) : null}
         </div>
         <div className={styles.billActions}>
-          <Button compact onClick={() => void exportImage()} disabled={exporting || !data} aria-label="导出榜单图片">
+          <Button
+            compact
+            onClick={() => void exportImage()}
+            disabled={exporting || !data || data.edition == null}
+            aria-label="导出榜单图片"
+          >
             <Icon name="download" size={13} />
             {exporting ? "导出中…" : "导出图片"}
           </Button>
-          {session.authenticated ? (
+          {session.authenticated && data?.edition ? (
             <Button variant="primary" onClick={() => setModelOpen(true)}>
               <Icon name="plus" size={14} />
               新增模型
@@ -501,7 +566,10 @@ export function Rankings() {
               <Button
                 variant="primary"
                 disabled={compareSlugs.length < 2}
-                onClick={() => navigate(`/compare?models=${compareSlugs.join(",")}`)}
+                onClick={() => {
+                  const prefix = activeEditionSlug ? `edition=${encodeURIComponent(activeEditionSlug)}&` : "";
+                  navigate(`/compare?${prefix}models=${compareSlugs.join(",")}`);
+                }}
               >
                 对比
               </Button>
@@ -520,7 +588,7 @@ export function Rankings() {
         />
       ) : null}
       {modelOpen ? (
-        <ModelDialog open models={models} onClose={() => setModelOpen(false)} onSaved={refreshAll} />
+        <ModelDialog open models={models} editionSlug={activeEditionSlug} onClose={() => setModelOpen(false)} onSaved={refreshAll} />
       ) : null}
       {detail ? (
         <DetailDrawer

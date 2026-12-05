@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"llmrank/internal/auth"
+	"llmrank/internal/store"
 )
 
 type loginRequest struct {
@@ -47,25 +48,53 @@ func (s *Server) handleLogout(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
-	dims, err := s.store.ListDimensions(r.Context(), false)
+	ctx := r.Context()
+	admin := s.auth.Authenticated(r)
+	editionList, err := s.store.ListEditions(ctx, admin)
 	if err != nil {
 		s.internalError(w, err)
 		return
 	}
-	counts, err := s.store.Counts(r.Context())
+	editions := make([]editionSummaryResponse, 0, len(editionList))
+	for _, e := range editionList {
+		editions = append(editions, toEditionSummaryResponse(e))
+	}
+
+	active, err := s.store.ResolveEdition(ctx, "", admin)
 	if err != nil {
 		s.internalError(w, err)
 		return
 	}
-	dimensions := make([]dimensionResponse, 0, len(dims))
+
+	var defaultSlug *string
+	dimensions := make([]dimensionResponse, 0)
+	var counts store.Counts
 	totalWeight := 0
-	for _, d := range dims {
-		dimensions = append(dimensions, toDimensionResponse(d))
-		totalWeight += d.Weight
+	if active != nil {
+		slug := active.Slug
+		defaultSlug = &slug
+		dims, err := s.store.ListDimensions(ctx, active.ID, false)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		counts, err = s.store.CountsForEdition(ctx, active.ID)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		dimensions = make([]dimensionResponse, 0, len(dims))
+		for _, d := range dims {
+			dimensions = append(dimensions, toDimensionResponse(d))
+			totalWeight += d.Weight
+		}
 	}
+
 	writeJSON(w, http.StatusOK, bootstrapResponse{
-		Authenticated: s.auth.Authenticated(r),
-		Dimensions:    dimensions,
+		Authenticated:      admin,
+		Editions:           editions,
+		DefaultEditionSlug: defaultSlug,
+		Dimensions:         dimensions,
 		Counts: countsResponse{
 			Models:       counts.Models,
 			ScoredModels: counts.ScoredModels,

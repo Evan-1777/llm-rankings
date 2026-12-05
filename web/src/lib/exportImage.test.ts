@@ -1,10 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { RankingDimension, Rankings } from "../api/types.ts";
+import type { Edition, RankingDimension, Rankings } from "../api/types.ts";
 import { planExportLayout, renderExportCanvas, toneFill, type ExportDisplay } from "./exportImage.ts";
 
 /** Default board display settings: actual values, no tone. */
 const ACTUAL: ExportDisplay = { percentage: false, maxShare: false, emphasis: false };
+
+const TEST_EDITION: Edition = {
+  id: 1,
+  slug: "v1",
+  name: "第 1 期",
+  published: true,
+  isDefault: true,
+  position: 1,
+  rankingNotes: "",
+  createdAt: "2026-11-12T00:00:00Z",
+  updatedAt: "2026-11-12T00:00:00Z",
+};
 
 function dimension(id: number, weight: number, groupName = ""): RankingDimension {
   return { id, name: `维度 ${id}`, weight, groupName, baselineMax: null, effectiveBaselineMax: null, skipMedian: 0 };
@@ -71,6 +83,7 @@ function recorder() {
 test("numeric columns draw header, values and Skip on one right anchor", () => {
   const dimensions = [dimension(1, 40), dimension(2, 30)];
   const rankings: Rankings = {
+    edition: TEST_EDITION,
     totalWeight: 70,
     updatedAt: null,
     dimensions,
@@ -103,6 +116,7 @@ test("numeric columns draw header, values and Skip on one right anchor", () => {
   // Rank and model stay left aligned on the column edge.
   assert.equal(drawn.find((item) => item.text === "综合排名")?.x, layout.columns[0].x);
   assert.equal(drawn.find((item) => item.text === "Alpha")?.x, layout.columns[1].x);
+  assert.ok(drawn.some((item) => item.text === "LLM Rank · 第 1 期"));
 });
 
 /** Group members carry fixed baselines so the exported group value is a real number. */
@@ -113,6 +127,7 @@ function groupedDimension(id: number, weight: number, groupName: string, baselin
 test("group column draws its value in the dimension format on the same anchor", () => {
   const dimensions = [groupedDimension(1, 20, "通用", 5), groupedDimension(2, 10, "通用", 4)];
   const rankings: Rankings = {
+    edition: TEST_EDITION,
     totalWeight: 30,
     updatedAt: null,
     dimensions,
@@ -147,6 +162,7 @@ test("group column draws its value in the dimension format on the same anchor", 
 function board(): { dimensions: RankingDimension[]; rankings: Rankings } {
   const dimensions = [dimension(1, 20), groupedDimension(2, 20, "通用", 10), groupedDimension(3, 20, "通用", 10), dimension(4, 10)];
   const rankings: Rankings = {
+    edition: null,
     totalWeight: 70,
     updatedAt: null,
     dimensions,

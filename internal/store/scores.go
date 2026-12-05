@@ -18,35 +18,37 @@ type Score struct {
 	UpdatedAt   time.Time
 }
 
-// ScoresForModel returns every stored score for a model.
-func (s *Store) ScoresForModel(ctx context.Context, modelID int64) ([]Score, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT model_id, dimension_id, value, note, updated_at FROM scores WHERE model_id = ? ORDER BY dimension_id`, modelID)
+// ScoresForModelInEdition returns every stored score for a model on dimensions
+// belonging to editionID.
+func (s *Store) ScoresForModelInEdition(ctx context.Context, modelID, editionID int64) ([]Score, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT sc.model_id, sc.dimension_id, sc.value, sc.note, sc.updated_at
+		FROM scores sc
+		JOIN dimensions d ON d.id = sc.dimension_id
+		WHERE sc.model_id = ? AND d.edition_id = ?
+		ORDER BY sc.dimension_id`, modelID, editionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Score
-	for rows.Next() {
-		var sc Score
-		var updated string
-		if err := rows.Scan(&sc.ModelID, &sc.DimensionID, &sc.Value, &sc.Note, &updated); err != nil {
-			return nil, err
-		}
-		if sc.UpdatedAt, err = parseStamp(updated); err != nil {
-			return nil, err
-		}
-		out = append(out, sc)
-	}
-	return out, rows.Err()
+	return scanScores(rows)
 }
 
-// AllScores returns every score, used by rankings and export.
-func (s *Store) AllScores(ctx context.Context) ([]Score, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT model_id, dimension_id, value, note, updated_at FROM scores ORDER BY model_id, dimension_id`)
+// ScoresForEdition returns every score recorded on dimensions belonging to editionID,
+// used by rankings and full export.
+func (s *Store) ScoresForEdition(ctx context.Context, editionID int64) ([]Score, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT sc.model_id, sc.dimension_id, sc.value, sc.note, sc.updated_at
+		FROM scores sc
+		JOIN dimensions d ON d.id = sc.dimension_id
+		WHERE d.edition_id = ?
+		ORDER BY sc.model_id, sc.dimension_id`, editionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	return scanScores(rows)
+}
+
+func scanScores(rows *sql.Rows) ([]Score, error) {
 	var out []Score
 	for rows.Next() {
 		var sc Score
@@ -54,6 +56,7 @@ func (s *Store) AllScores(ctx context.Context) ([]Score, error) {
 		if err := rows.Scan(&sc.ModelID, &sc.DimensionID, &sc.Value, &sc.Note, &updated); err != nil {
 			return nil, err
 		}
+		var err error
 		if sc.UpdatedAt, err = parseStamp(updated); err != nil {
 			return nil, err
 		}
@@ -64,8 +67,9 @@ func (s *Store) AllScores(ctx context.Context) ([]Score, error) {
 
 // resolveRatingTarget resolves the writable model and dimension behind a rating
 // change: an unknown model or dimension is ErrNotFound, an archived dimension is
-// ErrArchived and a text dimension is ErrTextDimension. Zero-weight dimensions
-// stay writable because the stored value is still displayed.
+// ErrArchived, a text dimension is ErrTextDimension, and a model outside the
+// dimension's edition is ErrNotInEdition. Zero-weight dimensions stay writable
+// because the stored value is still displayed.
 func (s *Store) resolveRatingTarget(ctx context.Context, modelSlug string, dimensionID int64) (int64, error) {
 	var modelID int64
 	err := s.db.QueryRowContext(ctx, `SELECT id FROM models WHERE slug = ? COLLATE NOCASE AND archived_at IS NULL`, modelSlug).Scan(&modelID)
@@ -76,9 +80,10 @@ func (s *Store) resolveRatingTarget(ctx context.Context, modelSlug string, dimen
 		return 0, err
 	}
 
+	var editionID int64
 	var archived sql.NullString
 	var textMode bool
-	err = s.db.QueryRowContext(ctx, `SELECT archived_at, text_mode FROM dimensions WHERE id = ?`, dimensionID).Scan(&archived, &textMode)
+	err = s.db.QueryRowContext(ctx, `SELECT edition_id, archived_at, text_mode FROM dimensions WHERE id = ?`, dimensionID).Scan(&editionID, &archived, &textMode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNotFound
 	}
@@ -90,6 +95,14 @@ func (s *Store) resolveRatingTarget(ctx context.Context, modelSlug string, dimen
 	}
 	if textMode {
 		return 0, ErrTextDimension
+	}
+	var joined int
+	err = s.db.QueryRowContext(ctx, `SELECT 1 FROM edition_models WHERE edition_id = ? AND model_id = ?`, editionID, modelID).Scan(&joined)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotInEdition
+	}
+	if err != nil {
+		return 0, err
 	}
 	return modelID, nil
 }

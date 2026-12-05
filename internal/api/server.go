@@ -44,6 +44,15 @@ func New(st *store.Store, mgr *auth.Manager, logger *slog.Logger, dist fs.FS, tr
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
 
+	mux.HandleFunc("GET /api/editions", s.handleListEditions)
+	mux.HandleFunc("POST /api/editions", s.admin(s.handleCreateEdition))
+	mux.HandleFunc("PUT /api/editions/order", s.admin(s.handleReorderEditions))
+	mux.HandleFunc("PATCH /api/editions/{slug}", s.admin(s.handleUpdateEdition))
+	mux.HandleFunc("POST /api/editions/{slug}/copy", s.admin(s.handleCopyEdition))
+	mux.HandleFunc("DELETE /api/editions/{slug}", s.admin(s.handleDeleteEdition))
+	mux.HandleFunc("GET /api/editions/{slug}/models", s.admin(s.handleListEditionModels))
+	mux.HandleFunc("PUT /api/editions/{slug}/models", s.admin(s.handleSyncEditionModels))
+
 	mux.HandleFunc("GET /api/rankings", s.handleRankings)
 
 	mux.HandleFunc("GET /api/display-settings", s.handleGetDisplaySettings)

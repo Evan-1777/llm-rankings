@@ -37,11 +37,13 @@ type dimensionSnapshotResponse struct {
 }
 
 type bootstrapResponse struct {
-	Authenticated bool                `json:"authenticated"`
-	Dimensions    []dimensionResponse `json:"dimensions"`
-	Counts        countsResponse      `json:"counts"`
-	TotalWeight   int                 `json:"totalWeight"`
-	Now           string              `json:"now"`
+	Authenticated      bool                     `json:"authenticated"`
+	Editions           []editionSummaryResponse `json:"editions"`
+	DefaultEditionSlug *string                  `json:"defaultEditionSlug"`
+	Dimensions         []dimensionResponse      `json:"dimensions"`
+	Counts             countsResponse           `json:"counts"`
+	TotalWeight        int                      `json:"totalWeight"`
+	Now                string                   `json:"now"`
 }
 
 type countsResponse struct {
@@ -84,31 +86,54 @@ func toDimensionResponses(dims []store.Dimension, effective map[int64]float64) [
 }
 
 func (s *Server) handleListDimensions(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	admin := s.auth.Authenticated(r)
 	includeArchived := r.URL.Query().Get("includeArchived") == "1"
-	if includeArchived && !s.auth.Authenticated(r) {
+	if includeArchived && !admin {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "请先登录")
 		return
 	}
-	dims, err := s.store.ListDimensions(r.Context(), includeArchived)
+	ed, err := s.store.ResolveEdition(ctx, strings.TrimSpace(r.URL.Query().Get("edition")), admin)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "期次不存在或未公开")
+			return
+		}
+		s.internalError(w, err)
+		return
+	}
+	if ed == nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"edition":    nil,
+			"dimensions": []dimensionSnapshotResponse{},
+		})
+		return
+	}
+	dims, err := s.store.ListDimensions(ctx, ed.ID, includeArchived)
 	if err != nil {
 		s.internalError(w, err)
 		return
 	}
-	models, err := s.store.ListModels(r.Context(), false)
+	models, err := s.store.ListModelsForEdition(ctx, ed.ID)
 	if err != nil {
 		s.internalError(w, err)
 		return
 	}
-	scores, err := s.store.AllScores(r.Context())
+	scores, err := s.store.ScoresForEdition(ctx, ed.ID)
 	if err != nil {
 		s.internalError(w, err)
 		return
 	}
+	edResp := toEditionResponse(*ed)
 	out := toDimensionResponses(dims, effectiveBaselinesFor(dims, models, scores))
-	writeJSON(w, http.StatusOK, map[string]any{"dimensions": out})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"edition":    &edResp,
+		"dimensions": out,
+	})
 }
 
 type dimensionInput struct {
+	EditionSlug string   `json:"editionSlug"`
 	Name        string   `json:"name"`
 	Description string   `json:"description"`
 	Weight      int      `json:"weight"`
@@ -198,7 +223,8 @@ func validateDimension(name, description string, weight int, textMode bool, base
 }
 
 type dimensionOrderInput struct {
-	IDs *[]int64 `json:"ids"`
+	EditionSlug string   `json:"editionSlug"`
+	IDs         *[]int64 `json:"ids"`
 }
 
 func (s *Server) handleReorderDimensions(w http.ResponseWriter, r *http.Request) {
@@ -206,24 +232,38 @@ func (s *Server) handleReorderDimensions(w http.ResponseWriter, r *http.Request)
 	if !s.readJSON(w, r, &input) {
 		return
 	}
+	input.EditionSlug = strings.ToLower(strings.TrimSpace(input.EditionSlug))
+	fields := map[string]string{}
+	if input.EditionSlug == "" {
+		fields["editionSlug"] = "请指定所属期次"
+	}
 	if input.IDs == nil {
-		writeFields(w, http.StatusUnprocessableEntity, "validation", "请检查维度顺序", map[string]string{"ids": "请提供完整的维度顺序"})
+		fields["ids"] = "请提供完整的维度顺序"
+	} else {
+		ids := *input.IDs
+		seen := make(map[int64]bool, len(ids))
+		for _, id := range ids {
+			if id <= 0 {
+				fields["ids"] = "维度 ID 必须为正整数"
+				break
+			}
+			if seen[id] {
+				fields["ids"] = "维度顺序不能重复"
+				break
+			}
+			seen[id] = true
+		}
+	}
+	if len(fields) > 0 {
+		writeFields(w, http.StatusUnprocessableEntity, "validation", "请检查维度顺序", fields)
 		return
 	}
-	ids := *input.IDs
-	seen := make(map[int64]bool, len(ids))
-	for _, id := range ids {
-		if id <= 0 {
-			writeFields(w, http.StatusUnprocessableEntity, "validation", "请检查维度顺序", map[string]string{"ids": "维度 ID 必须为正整数"})
-			return
-		}
-		if seen[id] {
-			writeFields(w, http.StatusUnprocessableEntity, "validation", "请检查维度顺序", map[string]string{"ids": "维度顺序不能重复"})
-			return
-		}
-		seen[id] = true
+	ed, err := s.store.EditionBySlug(r.Context(), input.EditionSlug)
+	if err != nil {
+		s.writeStoreError(w, err)
+		return
 	}
-	if err := s.store.ReorderDimensions(r.Context(), ids); err != nil {
+	if err := s.store.ReorderDimensions(r.Context(), ed.ID, *input.IDs); err != nil {
 		if errors.Is(err, store.ErrOrderMismatch) {
 			writeError(w, http.StatusConflict, "conflict", "维度列表已变化，请重新加载")
 			return
@@ -239,19 +279,32 @@ func (s *Server) handleCreateDimension(w http.ResponseWriter, r *http.Request) {
 	if !s.readJSON(w, r, &input) {
 		return
 	}
+	input.EditionSlug = strings.ToLower(strings.TrimSpace(input.EditionSlug))
 	input.Name = strings.TrimSpace(input.Name)
 	groupName := trimGroupName(input.GroupName)
-	if fields := validateDimension(input.Name, input.Description, input.Weight, input.TextMode, input.BaselineMax, groupName); fields != nil {
+	fields := validateDimension(input.Name, input.Description, input.Weight, input.TextMode, input.BaselineMax, groupName)
+	if input.EditionSlug == "" {
+		if fields == nil {
+			fields = map[string]string{}
+		}
+		fields["editionSlug"] = "请指定所属期次"
+	}
+	if fields != nil {
 		writeFields(w, http.StatusUnprocessableEntity, "validation", "请检查维度信息", fields)
 		return
 	}
-	d, err := s.store.CreateDimension(r.Context(), input.Name, input.Description, input.Weight, input.TextMode, input.BaselineMax, groupName)
+	ed, err := s.store.EditionBySlug(r.Context(), input.EditionSlug)
+	if err != nil {
+		s.writeStoreError(w, err)
+		return
+	}
+	d, err := s.store.CreateDimension(r.Context(), ed.ID, input.Name, input.Description, input.Weight, input.TextMode, input.BaselineMax, groupName)
 	if err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			writeFields(w, http.StatusConflict, "conflict", "维度名称已存在", map[string]string{"name": "维度名称已存在"})
 			return
 		}
-		s.internalError(w, err)
+		s.writeStoreError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, toDimensionResponse(d))
@@ -376,6 +429,8 @@ func (s *Server) writeStoreError(w http.ResponseWriter, err error) {
 		writeFields(w, http.StatusUnprocessableEntity, "validation", "维度不接受数值评分", map[string]string{"dimensionId": "文字维度不接受数值评分"})
 	case errors.Is(err, store.ErrNumericDimension):
 		writeFields(w, http.StatusUnprocessableEntity, "validation", "维度不接受文字", map[string]string{"dimensionId": "数值维度不接受文字，请填写评分"})
+	case errors.Is(err, store.ErrNotInEdition):
+		writeFields(w, http.StatusUnprocessableEntity, "validation", "模型未加入该维度所属期次", map[string]string{"modelSlug": "模型未加入该维度所属期次"})
 	case errors.Is(err, store.ErrInvalid):
 		writeFields(w, http.StatusUnprocessableEntity, "validation", "评分不合法", map[string]string{"value": "评分需为有限且不小于 0 的数"})
 	default:

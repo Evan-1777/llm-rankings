@@ -1,0 +1,297 @@
+.canvasWrap {
+  border-top: 1px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+  background: var(--surface);
+  margin-top: 20px;
+}
+
+.viewBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper);
+  flex-wrap: wrap;
+}
+
+.viewMeta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+
+.zoomBadge {
+  padding: 2px 6px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  font-size: 11px;
+  color: var(--ink);
+}
+
+.refSummary {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.viewActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.viewBtn {
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink);
+  transition: border-color 120ms var(--ease), background-color 120ms var(--ease), color 120ms var(--ease);
+}
+
+.viewBtn:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: var(--hover);
+}
+
+.viewBtn:disabled {
+  opacity: 0.4;
+}
+
+.viewBtnActive {
+  border-color: var(--signal);
+  color: var(--signal);
+  background: var(--signal-soft);
+}
+
+.canvasShell {
+  position: relative;
+}
+
+.canvasScroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+.plotStage {
+  position: relative;
+  min-width: 720px;
+  user-select: none;
+}
+
+.svgLayer {
+  display: block;
+  width: 100%;
+  pointer-events: none;
+}
+
+.rulerOverlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 34px;
+  cursor: crosshair;
+  z-index: 3;
+}
+
+.brushBox {
+  position: absolute;
+  top: 0;
+  bottom: 4px;
+  background: var(--signal-soft);
+  border-left: 1px solid var(--signal);
+  border-right: 1px solid var(--signal);
+  pointer-events: none;
+}
+
+.brushLabel {
+  position: absolute;
+  top: -18px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 5px;
+  background: var(--ink);
+  color: var(--paper);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.nodeLayer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.nodeChip {
+  position: absolute;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 7px;
+  border: 1px solid var(--rule);
+  border-left-width: 2px;
+  background: #ffffff;
+  color: var(--ink);
+  font-size: 12px;
+  cursor: grab;
+  pointer-events: auto;
+  touch-action: none;
+  transition:
+    opacity 130ms var(--ease),
+    border-color 130ms var(--ease),
+    background-color 130ms var(--ease);
+}
+
+.nodeChip:hover {
+  border-color: var(--ink);
+  z-index: 6;
+}
+
+.nodeSelected {
+  border-color: var(--ink);
+  border-left-width: 3px;
+  background: var(--paper);
+  z-index: 7;
+}
+
+.nodeAnchored {
+  border-left-color: var(--signal);
+  border-left-width: 3px;
+}
+
+.nodeHighlighted {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+  z-index: 8;
+}
+
+.nodeDimmed {
+  opacity: 0.28;
+}
+
+.nodeDragging {
+  cursor: grabbing;
+  border-color: var(--signal);
+  background: #ffffff;
+  z-index: 12;
+}
+
+.nodeName {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.nodeTag {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--signal);
+}
+
+.nodeScore {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.dragHud {
+  position: absolute;
+  top: 6px;
+  transform: translateX(-50%);
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  background: var(--ink);
+  color: var(--paper);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.dragHudWarn {
+  background: var(--signal);
+}
+
+.edgePillRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px;
+  border-top: 1px solid var(--rule);
+  background: var(--paper);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.edgePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  color: var(--ink-2);
+}
+
+.edgePill:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.emptyPrompt {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  transform: translate(-50%, -50%);
+  padding: 8px 14px;
+  border: 1px dashed var(--rule);
+  background: var(--paper);
+  color: var(--ink-3);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+@media (max-width: 960px) {
+  .viewBtn {
+    min-height: 44px;
+    padding: 6px 12px;
+  }
+
+  .edgePill {
+    min-height: 38px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .viewBtn,
+  .nodeChip {
+    transition: none;
+  }
+}

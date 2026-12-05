@@ -21,11 +21,19 @@ func modelUpdate(m Model) ModelUpdate {
 		Name:             m.Name,
 		Vendor:           m.Vendor,
 		Notes:            m.Notes,
-		Hidden:           m.Hidden,
 		Commentary:       m.Commentary,
 		CommentaryPublic: m.CommentaryPublic,
 		CommentaryAt:     m.CommentaryAt,
 	}
+}
+
+func mustEdition(t *testing.T, s *Store, slug string) Edition {
+	t.Helper()
+	e, err := s.CreateEdition(context.Background(), slug, "Edition "+slug, "")
+	if err != nil {
+		t.Fatalf("create edition %s: %v", slug, err)
+	}
+	return e
 }
 
 func openTest(t *testing.T) (*Store, string) {
@@ -42,12 +50,22 @@ func openTest(t *testing.T) (*Store, string) {
 func TestMigrationCreatesEmptySchema(t *testing.T) {
 	s, path := openTest(t)
 	ctx := context.Background()
-	counts, err := s.Counts(ctx)
+	editions, err := s.ListEditions(ctx, true)
 	if err != nil {
-		t.Fatalf("counts: %v", err)
+		t.Fatalf("list editions: %v", err)
 	}
-	if counts.Models != 0 || counts.Dimensions != 0 || counts.ScoredModels != 0 {
-		t.Fatalf("expected empty schema, got %+v", counts)
+	if len(editions) != 0 {
+		t.Fatalf("expected empty editions, got %+v", editions)
+	}
+	var emCount, dimCount, modelCount int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM edition_models`).Scan(&emCount); err != nil || emCount != 0 {
+		t.Fatalf("expected 0 edition_models, got %d err=%v", emCount, err)
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dimensions`).Scan(&dimCount); err != nil || dimCount != 0 {
+		t.Fatalf("expected 0 dimensions, got %d err=%v", dimCount, err)
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM models`).Scan(&modelCount); err != nil || modelCount != 0 {
+		t.Fatalf("expected 0 models, got %d err=%v", modelCount, err)
 	}
 	s.Close()
 
@@ -56,7 +74,7 @@ func TestMigrationCreatesEmptySchema(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	defer again.Close()
-	if _, err := again.ListModels(ctx, false); err != nil {
+	if _, err := again.ListGlobalModels(ctx, false); err != nil {
 		t.Fatalf("list after reopen: %v", err)
 	}
 }
@@ -64,32 +82,37 @@ func TestMigrationCreatesEmptySchema(t *testing.T) {
 func TestDimensionLifecycle(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := context.Background()
+	ed := mustEdition(t, s, "v1")
 
-	d, err := s.CreateDimension(ctx, "Reasoning", "reasoning quality", 25, false, nil, "")
+	d, err := s.CreateDimension(ctx, ed.ID, "Reasoning", "reasoning quality", 25, false, nil, "")
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if d.Weight != 25 || d.ArchivedAt != nil || d.BaselineMax != nil {
+	if d.Weight != 25 || d.ArchivedAt != nil || d.BaselineMax != nil || d.EditionID != ed.ID {
 		t.Fatalf("unexpected dimension: %+v", d)
 	}
 	fixed := 7.5
-	fixedDim, err := s.CreateDimension(ctx, "Fixed", "", 25, false, &fixed, "")
+	fixedDim, err := s.CreateDimension(ctx, ed.ID, "Fixed", "", 25, false, &fixed, "")
 	if err != nil || fixedDim.BaselineMax == nil || *fixedDim.BaselineMax != 7.5 {
 		t.Fatalf("create with baseline: %+v %v", fixedDim, err)
 	}
-	if _, err := s.CreateDimension(ctx, "ZeroBaseline", "", 10, false, ptrFloat(0), ""); err == nil {
+	if _, err := s.CreateDimension(ctx, ed.ID, "ZeroBaseline", "", 10, false, ptrFloat(0), ""); err == nil {
 		t.Fatal("baseline 0 must be rejected by the schema")
 	}
-	if _, err := s.CreateDimension(ctx, "NegativeBaseline", "", 10, false, ptrFloat(-1), ""); err == nil {
+	if _, err := s.CreateDimension(ctx, ed.ID, "NegativeBaseline", "", 10, false, ptrFloat(-1), ""); err == nil {
 		t.Fatal("negative baseline must be rejected by the schema")
 	}
-	if _, err := s.CreateDimension(ctx, "reasoning", "", 10, false, nil, ""); !errors.Is(err, ErrConflict) {
+	if _, err := s.CreateDimension(ctx, ed.ID, "reasoning", "", 10, false, nil, ""); !errors.Is(err, ErrConflict) {
 		t.Fatalf("duplicate name (case-insensitive) error = %v", err)
 	}
-	if _, err := s.CreateDimension(ctx, "Bad", "", -1, false, nil, ""); err == nil {
+	ed2 := mustEdition(t, s, "v2")
+	if _, err := s.CreateDimension(ctx, ed2.ID, "reasoning", "", 10, false, nil, ""); err != nil {
+		t.Fatalf("same dimension name in another edition must be allowed: %v", err)
+	}
+	if _, err := s.CreateDimension(ctx, ed.ID, "Bad", "", -1, false, nil, ""); err == nil {
 		t.Fatal("weight -1 must be rejected by the schema")
 	}
-	if _, err := s.CreateDimension(ctx, "Bad2", "", 101, false, nil, ""); err == nil {
+	if _, err := s.CreateDimension(ctx, ed.ID, "Bad2", "", 101, false, nil, ""); err == nil {
 		t.Fatal("weight 101 must be rejected by the schema")
 	}
 
@@ -114,8 +137,8 @@ func TestDimensionLifecycle(t *testing.T) {
 	if err != nil || archived.ArchivedAt == nil {
 		t.Fatalf("archive: %+v %v", archived, err)
 	}
-	active, _ := s.ListDimensions(ctx, false)
-	all, _ := s.ListDimensions(ctx, true)
+	active, _ := s.ListDimensions(ctx, ed.ID, false)
+	all, _ := s.ListDimensions(ctx, ed.ID, true)
 	if len(active) != 1 || len(all) != 2 {
 		t.Fatalf("archive visibility active=%d all=%d", len(active), len(all))
 	}
@@ -124,7 +147,7 @@ func TestDimensionLifecycle(t *testing.T) {
 		t.Fatalf("restore: %+v %v", restored, err)
 	}
 
-	m, err := s.CreateModel(ctx, "m1", "Model", "", "")
+	m, err := s.CreateModel(ctx, "m1", "Model", "", "", &ed.ID)
 	if err != nil {
 		t.Fatalf("model: %v", err)
 	}
@@ -134,7 +157,7 @@ func TestDimensionLifecycle(t *testing.T) {
 	if err := s.DeleteDimension(ctx, d.ID); err != nil {
 		t.Fatalf("delete dimension: %v", err)
 	}
-	scores, _ := s.ScoresForModel(ctx, m.ID)
+	scores, _ := s.ScoresForModelInEdition(ctx, m.ID, ed.ID)
 	if len(scores) != 0 {
 		t.Fatalf("cascade left %d scores", len(scores))
 	}
@@ -143,16 +166,17 @@ func TestDimensionLifecycle(t *testing.T) {
 func TestModelAndScoreLifecycle(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := context.Background()
-	d, _ := s.CreateDimension(ctx, "Quality", "", 100, false, nil, "")
-	if stamp, err := s.MaxUpdatedAt(ctx); err != nil || stamp == nil {
+	ed := mustEdition(t, s, "v1")
+	d, _ := s.CreateDimension(ctx, ed.ID, "Quality", "", 100, false, nil, "")
+	if stamp, err := s.MaxUpdatedAtForEdition(ctx, ed.ID); err != nil || stamp == nil {
 		t.Fatalf("dimension must update max timestamp: %v %v", stamp, err)
 	}
 
-	m, err := s.CreateModel(ctx, "gpt-5", "GPT-5", "OpenAI", "private")
+	m, err := s.CreateModel(ctx, "gpt-5", "GPT-5", "OpenAI", "private", &ed.ID)
 	if err != nil {
 		t.Fatalf("create model: %v", err)
 	}
-	if _, err := s.CreateModel(ctx, "GPT-5", "Other", "", ""); !errors.Is(err, ErrConflict) {
+	if _, err := s.CreateModel(ctx, "GPT-5", "Other", "", "", &ed.ID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("duplicate slug error = %v", err)
 	}
 	update := modelUpdate(m)
@@ -189,17 +213,17 @@ func TestModelAndScoreLifecycle(t *testing.T) {
 		t.Fatalf("archived dimension error = %v", err)
 	}
 
-	scores, _ := s.ScoresForModel(ctx, m.ID)
+	scores, _ := s.ScoresForModelInEdition(ctx, m.ID, ed.ID)
 	if len(scores) != 1 {
 		t.Fatalf("expected one score, got %d", len(scores))
 	}
-	if _, err := s.MaxUpdatedAt(ctx); err != nil || s == nil {
+	if _, err := s.MaxUpdatedAtForEdition(ctx, ed.ID); err != nil {
 		t.Fatalf("updatedAt: %v", err)
 	}
 	if err := s.DeleteModel(ctx, m.ID); err != nil {
 		t.Fatalf("delete model: %v", err)
 	}
-	scores, _ = s.ScoresForModel(ctx, m.ID)
+	scores, _ = s.ScoresForModelInEdition(ctx, m.ID, ed.ID)
 	if len(scores) != 0 {
 		t.Fatalf("model cascade left scores")
 	}
@@ -208,7 +232,7 @@ func TestModelAndScoreLifecycle(t *testing.T) {
 func TestModelCommentaryStorage(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := context.Background()
-	m, err := s.CreateModel(ctx, "voice", "Voice", "Vendor", "private")
+	m, err := s.CreateModel(ctx, "voice", "Voice", "Vendor", "private", nil)
 	if err != nil {
 		t.Fatalf("create model: %v", err)
 	}
@@ -231,9 +255,9 @@ func TestModelCommentaryStorage(t *testing.T) {
 	if err != nil || bySlug.Commentary != updated.Commentary || bySlug.CommentaryPublic != updated.CommentaryPublic || bySlug.CommentaryAt != updated.CommentaryAt {
 		t.Fatalf("ModelBySlug commentary = %+v, %v", bySlug, err)
 	}
-	list, err := s.ListModels(ctx, false)
+	list, err := s.ListGlobalModels(ctx, false)
 	if err != nil || len(list) != 1 || list[0].Commentary != updated.Commentary || !list[0].CommentaryPublic || list[0].CommentaryAt != updated.CommentaryAt {
-		t.Fatalf("ListModels commentary = %+v, %v", list, err)
+		t.Fatalf("ListGlobalModels commentary = %+v, %v", list, err)
 	}
 
 	patch = modelUpdate(updated)
@@ -302,10 +326,11 @@ func TestCommentaryMigrationKeepsLegacyModels(t *testing.T) {
 func TestListModelsCompletenessCountsScoreableDimensions(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := context.Background()
-	active, _ := s.CreateDimension(ctx, "Active", "", 50, false, nil, "")
-	idle, _ := s.CreateDimension(ctx, "Idle", "", 0, false, nil, "")
-	archived, _ := s.CreateDimension(ctx, "Archived", "", 50, false, nil, "")
-	if _, err := s.CreateModel(ctx, "m", "Model", "", ""); err != nil {
+	ed := mustEdition(t, s, "v1")
+	active, _ := s.CreateDimension(ctx, ed.ID, "Active", "", 50, false, nil, "")
+	idle, _ := s.CreateDimension(ctx, ed.ID, "Idle", "", 0, false, nil, "")
+	archived, _ := s.CreateDimension(ctx, ed.ID, "Archived", "", 50, false, nil, "")
+	if _, err := s.CreateModel(ctx, "m", "Model", "", "", &ed.ID); err != nil {
 		t.Fatalf("create model: %v", err)
 	}
 	for _, id := range []int64{active.ID, idle.ID, archived.ID} {
@@ -316,10 +341,10 @@ func TestListModelsCompletenessCountsScoreableDimensions(t *testing.T) {
 	if _, err := s.SetDimensionArchived(ctx, archived.ID, true); err != nil {
 		t.Fatalf("archive: %v", err)
 	}
-	if _, err := s.CreateModel(ctx, "empty", "Empty", "", ""); err != nil {
+	if _, err := s.CreateModel(ctx, "empty", "Empty", "", "", &ed.ID); err != nil {
 		t.Fatalf("create empty model: %v", err)
 	}
-	models, err := s.ListModels(ctx, false)
+	models, err := s.ListModelsForEdition(ctx, ed.ID)
 	if err != nil {
 		t.Fatalf("list models: %v", err)
 	}
@@ -333,7 +358,7 @@ func TestListModelsCompletenessCountsScoreableDimensions(t *testing.T) {
 	if got := bySlug["empty"]; got.ScoreCount != 0 || got.ScoredDimensions != 0 {
 		t.Fatalf("empty model completeness = %+v", got)
 	}
-	counts, err := s.Counts(ctx)
+	counts, err := s.CountsForEdition(ctx, ed.ID)
 	if err != nil {
 		t.Fatalf("counts before skip: %v", err)
 	}
@@ -343,7 +368,7 @@ func TestListModelsCompletenessCountsScoreableDimensions(t *testing.T) {
 	if err := s.SetSkip(ctx, "m", active.ID); err != nil {
 		t.Fatalf("set skip: %v", err)
 	}
-	models, err = s.ListModels(ctx, false)
+	models, err = s.ListModelsForEdition(ctx, ed.ID)
 	if err != nil {
 		t.Fatalf("list models after skip: %v", err)
 	}
@@ -353,7 +378,7 @@ func TestListModelsCompletenessCountsScoreableDimensions(t *testing.T) {
 	if got := bySlug["m"]; got.ScoreCount != 3 || got.ScoredDimensions != 0 {
 		t.Fatalf("m completeness after skip = %d scores / %d scoreable, want 3 / 0", got.ScoreCount, got.ScoredDimensions)
 	}
-	if counts, err = s.Counts(ctx); err != nil {
+	if counts, err = s.CountsForEdition(ctx, ed.ID); err != nil {
 		t.Fatalf("counts after skip: %v", err)
 	} else if counts.ScoredModels != 0 {
 		t.Fatalf("scored models after skip = %d, want 0", counts.ScoredModels)
@@ -361,7 +386,7 @@ func TestListModelsCompletenessCountsScoreableDimensions(t *testing.T) {
 	if err := s.DeleteSkip(ctx, "m", active.ID); err != nil {
 		t.Fatalf("delete skip: %v", err)
 	}
-	models, err = s.ListModels(ctx, false)
+	models, err = s.ListModelsForEdition(ctx, ed.ID)
 	if err != nil {
 		t.Fatalf("list models after clearing skip: %v", err)
 	}
@@ -371,7 +396,7 @@ func TestListModelsCompletenessCountsScoreableDimensions(t *testing.T) {
 	if got := bySlug["m"]; got.ScoreCount != 3 || got.ScoredDimensions != 1 {
 		t.Fatalf("m completeness after clearing skip = %d scores / %d scoreable, want 3 / 1", got.ScoreCount, got.ScoredDimensions)
 	}
-	if counts, err = s.Counts(ctx); err != nil {
+	if counts, err = s.CountsForEdition(ctx, ed.ID); err != nil {
 		t.Fatalf("counts after clearing skip: %v", err)
 	} else if counts.ScoredModels != 1 {
 		t.Fatalf("scored models after clearing skip = %d, want 1", counts.ScoredModels)
@@ -432,7 +457,11 @@ func TestDimensionOrderMigrationKeepsLegacyOrder(t *testing.T) {
 		t.Fatalf("open migrated store: %v", err)
 	}
 	defer s.Close()
-	dims, err := s.ListDimensions(context.Background(), true)
+	ed, err := s.EditionBySlug(context.Background(), "v1")
+	if err != nil {
+		t.Fatalf("expected v1 edition: %v", err)
+	}
+	dims, err := s.ListDimensions(context.Background(), ed.ID, true)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -447,24 +476,25 @@ func TestDimensionOrderMigrationKeepsLegacyOrder(t *testing.T) {
 func TestDimensionOrderAppendArchiveRestoreAndRestart(t *testing.T) {
 	s, path := openTest(t)
 	ctx := context.Background()
-	a, _ := s.CreateDimension(ctx, "A", "", 10, false, nil, "")
-	b, _ := s.CreateDimension(ctx, "B", "", 10, false, nil, "")
-	c, _ := s.CreateDimension(ctx, "C", "", 10, false, nil, "")
+	ed := mustEdition(t, s, "v1")
+	a, _ := s.CreateDimension(ctx, ed.ID, "A", "", 10, false, nil, "")
+	b, _ := s.CreateDimension(ctx, ed.ID, "B", "", 10, false, nil, "")
+	c, _ := s.CreateDimension(ctx, ed.ID, "C", "", 10, false, nil, "")
 
-	if err := s.ReorderDimensions(ctx, []int64{c.ID, a.ID, b.ID}); err != nil {
+	if err := s.ReorderDimensions(ctx, ed.ID, []int64{c.ID, a.ID, b.ID}); err != nil {
 		t.Fatalf("reorder: %v", err)
 	}
 	if _, err := s.SetDimensionArchived(ctx, b.ID, true); err != nil {
 		t.Fatalf("archive: %v", err)
 	}
-	all, _ := s.ListDimensions(ctx, true)
+	all, _ := s.ListDimensions(ctx, ed.ID, true)
 	if !equalIDs(all, c.ID, a.ID, b.ID) {
 		t.Fatalf("archive changed order: %v", ids(all))
 	}
 	if _, err := s.SetDimensionArchived(ctx, b.ID, false); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
-	all, _ = s.ListDimensions(ctx, true)
+	all, _ = s.ListDimensions(ctx, ed.ID, true)
 	if !equalIDs(all, c.ID, a.ID, b.ID) {
 		t.Fatalf("restore changed order: %v", ids(all))
 	}
@@ -472,8 +502,8 @@ func TestDimensionOrderAppendArchiveRestoreAndRestart(t *testing.T) {
 	if err := s.DeleteDimension(ctx, c.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	d, _ := s.CreateDimension(ctx, "D", "", 10, false, nil, "")
-	all, _ = s.ListDimensions(ctx, true)
+	d, _ := s.CreateDimension(ctx, ed.ID, "D", "", 10, false, nil, "")
+	all, _ = s.ListDimensions(ctx, ed.ID, true)
 	if !equalIDs(all, a.ID, b.ID, d.ID) {
 		t.Fatalf("new dimension not appended: %v", ids(all))
 	}
@@ -484,7 +514,7 @@ func TestDimensionOrderAppendArchiveRestoreAndRestart(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	defer again.Close()
-	all, _ = again.ListDimensions(ctx, true)
+	all, _ = again.ListDimensions(ctx, ed.ID, true)
 	if !equalIDs(all, a.ID, b.ID, d.ID) {
 		t.Fatalf("order lost on restart: %v", ids(all))
 	}
@@ -533,35 +563,18 @@ func TestDisplaySettingsDefaultsAndPersists(t *testing.T) {
 	if settings, err = s.DisplaySettings(ctx); err != nil || settings != (DisplaySettings{}) {
 		t.Fatalf("disabled = %+v, %v", settings, err)
 	}
-
-	notes := "# 评审规则\n\n- 只比较同价位模型\n- 引用以官方文档为准\n"
-	if err := s.UpdateDisplaySettings(ctx, DisplaySettings{ScorePercentageMode: true, RankingNotes: notes}); err != nil {
-		t.Fatalf("write notes: %v", err)
-	}
-	if settings, err = s.DisplaySettings(ctx); err != nil || !settings.ScorePercentageMode || settings.RankingNotes != notes {
-		t.Fatalf("notes round-trip = %+v, %v", settings, err)
-	}
 	s.Close()
 
 	reopened, err := Open(path)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
-	if settings, err = reopened.DisplaySettings(ctx); err != nil || !settings.ScorePercentageMode || settings.RankingNotes != notes {
-		t.Fatalf("notes after reopen = %+v, %v", settings, err)
-	}
+	defer reopened.Close()
 	if err := reopened.UpdateDisplaySettings(ctx, DisplaySettings{MaintenanceMode: true}); err != nil {
-		t.Fatalf("clear notes: %v", err)
+		t.Fatalf("update after reopen: %v", err)
 	}
-	reopened.Close()
-
-	cleared, err := Open(path)
-	if err != nil {
-		t.Fatalf("reopen cleared: %v", err)
-	}
-	defer cleared.Close()
-	if settings, err = cleared.DisplaySettings(ctx); err != nil || settings.ScorePercentageMode || !settings.MaintenanceMode || settings.RankingNotes != "" {
-		t.Fatalf("cleared after reopen = %+v, %v", settings, err)
+	if settings, err = reopened.DisplaySettings(ctx); err != nil || settings.ScorePercentageMode || !settings.MaintenanceMode {
+		t.Fatalf("after reopen = %+v, %v", settings, err)
 	}
 }
 
@@ -577,7 +590,7 @@ func TestRankingNotesMigrationKeepsLegacySettings(t *testing.T) {
 	for _, name := range []string{
 		"001_init.sql", "002_dimension_order.sql", "003_display_settings.sql",
 		"004_maintenance_mode.sql", "005_model_visibility_archive.sql", "006_dimension_text_mode.sql",
-		"007_model_commentary.sql", "008_score_percentage_max.sql",
+		"007_model_commentary.sql", "008_score_percentage_max.sql", "009_ranking_notes.sql",
 	} {
 		body, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -590,7 +603,7 @@ func TestRankingNotesMigrationKeepsLegacySettings(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := db.Exec(`INSERT INTO display_settings (id, score_percentage_mode, score_percentage_max_mode, maintenance_mode) VALUES (1, 1, 1, 1)`); err != nil {
+	if _, err := db.Exec(`INSERT INTO display_settings (id, score_percentage_mode, score_percentage_max_mode, maintenance_mode, ranking_notes) VALUES (1, 1, 1, 1, '# legacy notes')`); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
@@ -601,21 +614,26 @@ func TestRankingNotesMigrationKeepsLegacySettings(t *testing.T) {
 	}
 	defer s.Close()
 	settings, err := s.DisplaySettings(context.Background())
-	if err != nil || !settings.ScorePercentageMode || !settings.ScorePercentageMaxMode || !settings.MaintenanceMode || settings.RankingNotes != "" {
+	if err != nil || !settings.ScorePercentageMode || !settings.ScorePercentageMaxMode || !settings.MaintenanceMode {
 		t.Fatalf("legacy settings after migration = %+v, %v", settings, err)
+	}
+	ed, err := s.EditionBySlug(context.Background(), "v1")
+	if err != nil || ed.RankingNotes != "# legacy notes" || !ed.Published || !ed.IsDefault {
+		t.Fatalf("migrated edition from notes-only db = %+v, %v", ed, err)
 	}
 }
 
 func TestReorderDimensionsRejectsMismatch(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := context.Background()
-	if err := s.ReorderDimensions(ctx, nil); err != nil {
-		t.Fatalf("empty store should accept empty order: %v", err)
+	ed := mustEdition(t, s, "v1")
+	if err := s.ReorderDimensions(ctx, ed.ID, nil); err != nil {
+		t.Fatalf("empty edition should accept empty order: %v", err)
 	}
-	a, _ := s.CreateDimension(ctx, "A", "", 10, false, nil, "")
-	b, _ := s.CreateDimension(ctx, "B", "", 10, false, nil, "")
-	c, _ := s.CreateDimension(ctx, "C", "", 10, false, nil, "")
-	before, _ := s.ListDimensions(ctx, true)
+	a, _ := s.CreateDimension(ctx, ed.ID, "A", "", 10, false, nil, "")
+	b, _ := s.CreateDimension(ctx, ed.ID, "B", "", 10, false, nil, "")
+	c, _ := s.CreateDimension(ctx, ed.ID, "C", "", 10, false, nil, "")
+	before, _ := s.ListDimensions(ctx, ed.ID, true)
 	beforeStamps := make([]time.Time, len(before))
 	for i, dim := range before {
 		beforeStamps[i] = dim.UpdatedAt
@@ -628,12 +646,12 @@ func TestReorderDimensionsRejectsMismatch(t *testing.T) {
 		"duplicate":  {c.ID, c.ID, a.ID},
 		"zero value": {c.ID, a.ID, 0},
 	} {
-		if err := s.ReorderDimensions(ctx, order); !errors.Is(err, ErrOrderMismatch) {
+		if err := s.ReorderDimensions(ctx, ed.ID, order); !errors.Is(err, ErrOrderMismatch) {
 			t.Fatalf("%s order error = %v, want ErrOrderMismatch", name, err)
 		}
 	}
 
-	after, _ := s.ListDimensions(ctx, true)
+	after, _ := s.ListDimensions(ctx, ed.ID, true)
 	if !equalIDs(after, a.ID, b.ID, c.ID) {
 		t.Fatalf("failed reorder changed positions: %v", ids(after))
 	}
@@ -643,10 +661,10 @@ func TestReorderDimensionsRejectsMismatch(t *testing.T) {
 		}
 	}
 
-	if err := s.ReorderDimensions(ctx, []int64{c.ID, a.ID, b.ID}); err != nil {
+	if err := s.ReorderDimensions(ctx, ed.ID, []int64{c.ID, a.ID, b.ID}); err != nil {
 		t.Fatalf("valid reorder: %v", err)
 	}
-	after, _ = s.ListDimensions(ctx, true)
+	after, _ = s.ListDimensions(ctx, ed.ID, true)
 	if !equalIDs(after, c.ID, a.ID, b.ID) {
 		t.Fatalf("valid reorder not applied: %v", ids(after))
 	}
@@ -654,25 +672,23 @@ func TestReorderDimensionsRejectsMismatch(t *testing.T) {
 func TestModelVisibilityAndArchive(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := context.Background()
+	ed := mustEdition(t, s, "v1")
 
-	m, err := s.CreateModel(ctx, "m", "Model", "", "")
+	m, err := s.CreateModel(ctx, "m", "Model", "", "", &ed.ID)
 	if err != nil {
 		t.Fatalf("create model: %v", err)
 	}
-	if m.Hidden || m.ArchivedAt != nil {
-		t.Fatalf("new model must default to visible and active: %+v", m)
+	if m.ArchivedAt != nil {
+		t.Fatalf("new model must default to active: %+v", m)
 	}
-	patch := modelUpdate(m)
-	patch.Hidden = true
-	hidden, err := s.UpdateModel(ctx, m.ID, patch)
-	if err != nil || !hidden.Hidden {
-		t.Fatalf("hide: %+v %v", hidden, err)
+	if err := s.SyncEditionModels(ctx, ed.ID, nil, nil, map[string]bool{"m": true}); err != nil {
+		t.Fatalf("hide in edition: %v", err)
 	}
-	list, _ := s.ListModels(ctx, false)
+	list, _ := s.ListModelsForEdition(ctx, ed.ID)
 	if len(list) != 1 || !list[0].Hidden {
-		t.Fatalf("hidden model must stay in the default list: %+v", list)
+		t.Fatalf("hidden model must stay in edition list: %+v", list)
 	}
-	counts, _ := s.Counts(ctx)
+	counts, _ := s.CountsForEdition(ctx, ed.ID)
 	if counts.Models != 0 {
 		t.Fatalf("hidden model counted in public stats: %+v", counts)
 	}
@@ -681,26 +697,23 @@ func TestModelVisibilityAndArchive(t *testing.T) {
 	if err != nil || archived.ArchivedAt == nil {
 		t.Fatalf("archive: %+v %v", archived, err)
 	}
-	list, _ = s.ListModels(ctx, false)
+	list, _ = s.ListModelsForEdition(ctx, ed.ID)
 	if len(list) != 0 {
-		t.Fatalf("archived model leaked into the default list: %+v", list)
+		t.Fatalf("archived model leaked into edition list: %+v", list)
 	}
-	list, _ = s.ListModels(ctx, true)
-	if len(list) != 1 || list[0].ArchivedAt == nil {
-		t.Fatalf("includeArchived = %+v", list)
+	globalList, _ := s.ListGlobalModels(ctx, true)
+	if len(globalList) != 1 || globalList[0].ArchivedAt == nil {
+		t.Fatalf("includeArchived = %+v", globalList)
 	}
 
 	restored, err := s.SetModelArchived(ctx, m.ID, false)
 	if err != nil || restored.ArchivedAt != nil {
 		t.Fatalf("restore: %+v %v", restored, err)
 	}
-	patch = modelUpdate(restored)
-	patch.Hidden = false
-	shown, err := s.UpdateModel(ctx, m.ID, patch)
-	if err != nil || shown.Hidden {
-		t.Fatalf("show: %+v %v", shown, err)
+	if err := s.SyncEditionModels(ctx, ed.ID, nil, nil, map[string]bool{"m": false}); err != nil {
+		t.Fatalf("show in edition: %v", err)
 	}
-	counts, _ = s.Counts(ctx)
+	counts, _ = s.CountsForEdition(ctx, ed.ID)
 	if counts.Models != 1 {
 		t.Fatalf("visible model missing from counts: %+v", counts)
 	}
@@ -709,25 +722,26 @@ func TestModelVisibilityAndArchive(t *testing.T) {
 func TestTextDimensionStorageAndCascade(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := context.Background()
+	ed := mustEdition(t, s, "v1")
 
-	text, err := s.CreateDimension(ctx, "Notes", "", 0, true, nil, "")
+	text, err := s.CreateDimension(ctx, ed.ID, "Notes", "", 0, true, nil, "")
 	if err != nil || !text.TextMode {
 		t.Fatalf("create text dimension: %+v %v", text, err)
 	}
-	numeric, err := s.CreateDimension(ctx, "Quality", "", 50, false, nil, "")
+	numeric, err := s.CreateDimension(ctx, ed.ID, "Quality", "", 50, false, nil, "")
 	if err != nil || numeric.TextMode {
 		t.Fatalf("create numeric dimension: %+v %v", numeric, err)
 	}
-	m, _ := s.CreateModel(ctx, "m", "Model", "", "")
+	m, _ := s.CreateModel(ctx, "m", "Model", "", "", &ed.ID)
 
 	if err := s.SetDimensionText(ctx, "m", text.ID, "第一行\nsecond line"); err != nil {
 		t.Fatalf("set text: %v", err)
 	}
-	texts, err := s.TextsForModel(ctx, m.ID)
+	texts, err := s.TextsForModelInEdition(ctx, m.ID, ed.ID)
 	if err != nil || texts[text.ID] != "第一行\nsecond line" {
 		t.Fatalf("texts = %+v %v", texts, err)
 	}
-	all, err := s.AllTexts(ctx)
+	all, err := s.TextsForEdition(ctx, ed.ID)
 	if err != nil || len(all) != 1 || all[0].ModelID != m.ID {
 		t.Fatalf("all texts = %+v %v", all, err)
 	}
@@ -763,7 +777,7 @@ func TestTextDimensionStorageAndCascade(t *testing.T) {
 	if err := s.SetDimensionText(ctx, "m", text.ID, ""); err != nil {
 		t.Fatalf("clear text: %v", err)
 	}
-	texts, _ = s.TextsForModel(ctx, m.ID)
+	texts, _ = s.TextsForModelInEdition(ctx, m.ID, ed.ID)
 	if len(texts) != 0 {
 		t.Fatalf("cleared text still stored: %+v", texts)
 	}
@@ -774,7 +788,7 @@ func TestTextDimensionStorageAndCascade(t *testing.T) {
 	if err := s.DeleteDimension(ctx, text.ID); err != nil {
 		t.Fatal(err)
 	}
-	all, _ = s.AllTexts(ctx)
+	all, _ = s.TextsForEdition(ctx, ed.ID)
 	if len(all) != 0 {
 		t.Fatalf("dimension cascade left texts: %+v", all)
 	}
@@ -783,8 +797,9 @@ func TestTextDimensionStorageAndCascade(t *testing.T) {
 func TestDimensionGroupNameRoundTrip(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := context.Background()
+	ed := mustEdition(t, s, "v1")
 
-	created, err := s.CreateDimension(ctx, "Reasoning", "", 50, false, nil, "通用能力")
+	created, err := s.CreateDimension(ctx, ed.ID, "Reasoning", "", 50, false, nil, "通用能力")
 	if err != nil || created.GroupName != "通用能力" {
 		t.Fatalf("create with group = %+v %v", created, err)
 	}
@@ -796,7 +811,7 @@ func TestDimensionGroupNameRoundTrip(t *testing.T) {
 	if err != nil || cleared.GroupName != "" {
 		t.Fatalf("clear group = %+v %v", cleared, err)
 	}
-	listed, err := s.ListDimensions(ctx, false)
+	listed, err := s.ListDimensions(ctx, ed.ID, false)
 	if err != nil || len(listed) != 1 || listed[0].GroupName != "" {
 		t.Fatalf("list group = %+v %v", listed, err)
 	}
@@ -805,12 +820,13 @@ func TestDimensionGroupNameRoundTrip(t *testing.T) {
 func TestSkipLifecycleAndCascade(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := context.Background()
+	ed := mustEdition(t, s, "v1")
 
-	d, err := s.CreateDimension(ctx, "Reasoning", "", 50, false, nil, "")
+	d, err := s.CreateDimension(ctx, ed.ID, "Reasoning", "", 50, false, nil, "")
 	if err != nil {
 		t.Fatalf("dimension: %v", err)
 	}
-	m, err := s.CreateModel(ctx, "m", "Model", "", "")
+	m, err := s.CreateModel(ctx, "m", "Model", "", "", &ed.ID)
 	if err != nil {
 		t.Fatalf("model: %v", err)
 	}
@@ -820,11 +836,11 @@ func TestSkipLifecycleAndCascade(t *testing.T) {
 			t.Fatalf("set skip #%d: %v", i+1, err)
 		}
 	}
-	skips, err := s.AllSkips(ctx)
+	skips, err := s.SkipsForEdition(ctx, ed.ID)
 	if err != nil || len(skips) != 1 || skips[0].ModelID != m.ID || skips[0].DimensionID != d.ID {
-		t.Fatalf("all skips = %+v %v", skips, err)
+		t.Fatalf("edition skips = %+v %v", skips, err)
 	}
-	ids, err := s.SkipsForModel(ctx, m.ID)
+	ids, err := s.SkipsForModelInEdition(ctx, m.ID, ed.ID)
 	if err != nil || len(ids) != 1 || ids[0] != d.ID {
 		t.Fatalf("model skips = %+v %v", ids, err)
 	}
@@ -850,18 +866,224 @@ func TestSkipLifecycleAndCascade(t *testing.T) {
 	if err := s.DeleteModel(ctx, m.ID); err != nil {
 		t.Fatalf("delete model: %v", err)
 	}
-	if all, _ := s.AllSkips(ctx); len(all) != 0 {
+	if all, _ := s.SkipsForEdition(ctx, ed.ID); len(all) != 0 {
 		t.Fatalf("model cascade left skips: %+v", all)
 	}
 
-	other, _ := s.CreateModel(ctx, "other", "Other", "", "")
+	other, _ := s.CreateModel(ctx, "other", "Other", "", "", &ed.ID)
 	if err := s.SetSkip(ctx, "other", d.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DeleteDimension(ctx, d.ID); err != nil {
 		t.Fatalf("delete dimension: %v", err)
 	}
-	if all, _ := s.AllSkips(ctx); len(all) != 0 {
+	if all, _ := s.SkipsForEdition(ctx, ed.ID); len(all) != 0 {
 		t.Fatalf("dimension cascade left skips: %+v (model %d)", all, other.ID)
+	}
+}
+
+func TestEditionsMigrationPreservesLegacyAndArchivedModels(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy_full.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatalf("open legacy: %v", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{
+		"001_init.sql", "002_dimension_order.sql", "003_display_settings.sql",
+		"004_maintenance_mode.sql", "005_model_visibility_archive.sql", "006_dimension_text_mode.sql",
+		"007_model_commentary.sql", "008_score_percentage_max.sql", "009_ranking_notes.sql",
+		"010_dimension_baseline.sql", "011_dimension_group_name.sql", "012_score_skips.sql",
+	} {
+		body, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(string(body)); err != nil {
+			t.Fatalf("legacy migration %s: %v", name, err)
+		}
+		if _, err := db.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, name, nowStamp()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := nowStamp()
+	if _, err := db.Exec(`INSERT INTO dimensions (id, name, description, weight, position, text_mode, baseline_max, group_name, created_at, updated_at) VALUES
+		(1, 'Reasoning', 'logic', 60, 1, 0, 10.0, 'Core', ?, ?),
+		(2, 'Summary', 'text', 0, 2, 1, NULL, NULL, ?, ?)`, now, now, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO models (id, slug, name, vendor, notes, hidden, archived_at, commentary, commentary_public, commentary_at, created_at, updated_at) VALUES
+		(1, 'm1', 'M1', 'V1', 'n1', 0, NULL, 'c1', 1, '2026-11-01', ?, ?),
+		(2, 'm2', 'M2', 'V2', '', 1, NULL, '', 0, '', ?, ?),
+		(3, 'm3', 'M3', 'V3', '', 0, ?, '', 0, '', ?, ?)`, now, now, now, now, now, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO scores (model_id, dimension_id, value, note, updated_at) VALUES (1, 1, 9.2, 'great', ?)`, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO score_skips (model_id, dimension_id, created_at) VALUES (2, 1, ?)`, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO dimension_texts (model_id, dimension_id, content, updated_at) VALUES (1, 2, 'brief', ?)`, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO display_settings (id, score_percentage_mode, score_percentage_max_mode, maintenance_mode, ranking_notes) VALUES (1, 1, 0, 0, 'legacy board notes')`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("migrate legacy db: %v", err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	ed, err := s.EditionBySlug(ctx, "v1")
+	if err != nil || !ed.Published || !ed.IsDefault || ed.RankingNotes != "legacy board notes" {
+		t.Fatalf("migrated v1 = %+v, err=%v", ed, err)
+	}
+	links, err := s.EditionModelLinks(ctx, ed.ID)
+	if err != nil || len(links) != 3 {
+		t.Fatalf("expected all 3 models (incl archived) migrated into edition_models, got %+v err=%v", links, err)
+	}
+	entries, err := s.ListEditionModels(ctx, ed.ID)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("expected 2 unarchived edition entries, got %+v err=%v", entries, err)
+	}
+	for _, entry := range entries {
+		if entry.ModelSlug == "m2" && !entry.Hidden {
+			t.Fatalf("hidden flag not migrated for m2: %+v", entry)
+		}
+	}
+	if _, err := s.SetModelArchived(ctx, 3, false); err != nil {
+		t.Fatalf("restore archived model: %v", err)
+	}
+	edList, _, err := s.ListEditionsForModel(ctx, 3, true, true)
+	if err != nil || len(edList) != 1 || edList[0].Slug != "v1" {
+		t.Fatalf("restored archived model lost edition link: %+v err=%v", edList, err)
+	}
+	scores, _ := s.ScoresForEdition(ctx, ed.ID)
+	skips, _ := s.SkipsForEdition(ctx, ed.ID)
+	texts, _ := s.TextsForEdition(ctx, ed.ID)
+	if len(scores) != 1 || len(skips) != 1 || len(texts) != 1 {
+		t.Fatalf("migrated data mismatch: scores=%d skips=%d texts=%d", len(scores), len(skips), len(texts))
+	}
+}
+
+func TestEditionCRUDCopyOrderSyncAndResolve(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+
+	if ed, err := s.ResolveEdition(ctx, "", false); err != nil || ed != nil {
+		t.Fatalf("empty resolve anon = %+v %v", ed, err)
+	}
+	e1, err := s.CreateEdition(ctx, "v1", "Issue 1", "note 1")
+	if err != nil || e1.Published || e1.IsDefault || e1.Position != 1 {
+		t.Fatalf("create e1 = %+v %v", e1, err)
+	}
+	if ed, err := s.ResolveEdition(ctx, "", false); err != nil || ed != nil {
+		t.Fatalf("draft only anon resolve = %+v %v", ed, err)
+	}
+	if ed, err := s.ResolveEdition(ctx, "", true); err != nil || ed == nil || ed.Slug != "v1" {
+		t.Fatalf("draft only admin resolve = %+v %v", ed, err)
+	}
+	if _, err := s.UpdateEdition(ctx, e1.ID, e1.Name, e1.RankingNotes, false, true); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("draft default error = %v, want ErrInvalid", err)
+	}
+	e1, err = s.UpdateEdition(ctx, e1.ID, e1.Name, e1.RankingNotes, true, true)
+	if err != nil || !e1.Published || !e1.IsDefault {
+		t.Fatalf("publish+default e1 = %+v %v", e1, err)
+	}
+
+	dim1, _ := s.CreateDimension(ctx, e1.ID, "Coding", "", 100, false, nil, "")
+	txt1, _ := s.CreateDimension(ctx, e1.ID, "Notes", "", 0, true, nil, "")
+	m1, _ := s.CreateModel(ctx, "m1", "Model 1", "V1", "", &e1.ID)
+	m2, _ := s.CreateModel(ctx, "m2", "Model 2", "V2", "", &e1.ID)
+	mOutside, _ := s.CreateModel(ctx, "m3", "Model 3", "V3", "", nil)
+
+	if _, err := s.UpsertScore(ctx, mOutside.Slug, dim1.ID, 8.0, notePtr("")); !errors.Is(err, ErrNotInEdition) {
+		t.Fatalf("score on unjoined model = %v, want ErrNotInEdition", err)
+	}
+	if err := s.SetDimensionText(ctx, mOutside.Slug, txt1.ID, "hi"); !errors.Is(err, ErrNotInEdition) {
+		t.Fatalf("text on unjoined model = %v, want ErrNotInEdition", err)
+	}
+
+	if _, err := s.UpsertScore(ctx, m1.Slug, dim1.ID, 9.0, notePtr("keep")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertScore(ctx, m2.Slug, dim1.ID, 7.0, notePtr("removed")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSkip(ctx, m2.Slug, dim1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDimensionText(ctx, m2.Slug, txt1.ID, "retained text"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Remove m2 from e1 (scores/skips/texts retained) and hide m1.
+	if err := s.SyncEditionModels(ctx, e1.ID, nil, []string{m2.Slug}, map[string]bool{m1.Slug: true, m2.Slug: true}); err != nil {
+		t.Fatalf("sync remove/hide: %v", err)
+	}
+	if _, err := s.UpsertScore(ctx, m2.Slug, dim1.ID, 5.0, notePtr("")); !errors.Is(err, ErrNotInEdition) {
+		t.Fatalf("removed model must reject score with ErrNotInEdition, got %v", err)
+	}
+	// Retained score stays visible in ListEditionModels even while m2 is unjoined.
+	entries, err := s.ListEditionModels(ctx, e1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.ModelSlug == m2.Slug && (entry.Joined || entry.ScoreCount != 1) {
+			t.Fatalf("expected unjoined m2 with 1 retained score, got %+v", entry)
+		}
+	}
+
+	// CopyEdition with CopyScores must NOT leak retained scores of removed m2.
+	if _, err := s.CopyEdition(ctx, e1.ID, EditionCopyOptions{Name: "bad", Slug: "bad", CopyScores: true}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("copy scores without deps = %v, want ErrInvalid", err)
+	}
+	e2, err := s.CopyEdition(ctx, e1.ID, EditionCopyOptions{
+		Name: "Issue 2", Slug: "v2", CopyDimensions: true, CopyModels: true, CopyScores: true, CopyNotes: true,
+	})
+	if err != nil || e2.Published || e2.IsDefault || e2.Position != 1 || e2.RankingNotes != "note 1" {
+		t.Fatalf("copy e2 = %+v %v", e2, err)
+	}
+	e2Scores, _ := s.ScoresForEdition(ctx, e2.ID)
+	e2Skips, _ := s.SkipsForEdition(ctx, e2.ID)
+	e2Texts, _ := s.TextsForEdition(ctx, e2.ID)
+	if len(e2Scores) != 1 || e2Scores[0].ModelID != m1.ID || len(e2Skips) != 0 || len(e2Texts) != 0 {
+		t.Fatalf("copied edition leaked removed model data: scores=%+v skips=%+v texts=%+v", e2Scores, e2Skips, e2Texts)
+	}
+
+	// Re-add m2 to e1: scores, skips, and texts recover intact!
+	if err := s.SyncEditionModels(ctx, e1.ID, []string{m2.Slug}, nil, map[string]bool{m1.Slug: false}); err != nil {
+		t.Fatalf("re-add m2: %v", err)
+	}
+	m2Scores, _ := s.ScoresForModelInEdition(ctx, m2.ID, e1.ID)
+	m2Skips, _ := s.SkipsForModelInEdition(ctx, m2.ID, e1.ID)
+	m2Texts, _ := s.TextsForModelInEdition(ctx, m2.ID, e1.ID)
+	if len(m2Scores) != 1 || len(m2Skips) != 1 || m2Texts[txt1.ID] != "retained text" {
+		t.Fatalf("re-added m2 did not recover data: scores=%+v skips=%+v texts=%+v", m2Scores, m2Skips, m2Texts)
+	}
+
+	// Publish e2 and delete e1; default falls back to e2 and global models stay intact.
+	if _, err := s.UpdateEdition(ctx, e2.ID, e2.Name, e2.RankingNotes, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReorderEditions(ctx, []int64{e1.ID, e2.ID}); err != nil {
+		t.Fatalf("reorder editions: %v", err)
+	}
+	if err := s.DeleteEdition(ctx, e1.ID); err != nil {
+		t.Fatalf("delete e1: %v", err)
+	}
+	resolved, err := s.ResolveEdition(ctx, "", false)
+	if err != nil || resolved == nil || resolved.Slug != "v2" {
+		t.Fatalf("fallback resolve after deleting e1 = %+v %v", resolved, err)
+	}
+	if globals, err := s.ListGlobalModels(ctx, false); err != nil || len(globals) != 3 {
+		t.Fatalf("deleting edition must preserve global models, got %d err=%v", len(globals), err)
 	}
 }

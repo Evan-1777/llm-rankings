@@ -16,7 +16,6 @@ type modelResponse struct {
 	Name             string  `json:"name"`
 	Vendor           string  `json:"vendor"`
 	Notes            string  `json:"notes"`
-	Hidden           bool    `json:"hidden"`
 	ArchivedAt       *string `json:"archivedAt"`
 	Commentary       string  `json:"commentary"`
 	CommentaryPublic bool    `json:"commentaryPublic"`
@@ -30,30 +29,32 @@ type modelListItem struct {
 	Name             string  `json:"name"`
 	Vendor           string  `json:"vendor"`
 	Notes            *string `json:"notes,omitempty"`
-	Hidden           bool    `json:"hidden"`
 	ArchivedAt       *string `json:"archivedAt"`
 	Commentary       *string `json:"commentary,omitempty"`
 	CommentaryPublic *bool   `json:"commentaryPublic,omitempty"`
 	CommentaryAt     *string `json:"commentaryAt,omitempty"`
+	EditionCount     int     `json:"editionCount"`
 	ScoreCount       int     `json:"scoreCount"`
 	ScoredDimensions int     `json:"scoredDimensions"`
 	UpdatedAt        string  `json:"updatedAt"`
 }
 
 type modelDetailResponse struct {
-	Slug             string           `json:"slug"`
-	Name             string           `json:"name"`
-	Vendor           string           `json:"vendor"`
-	Notes            *string          `json:"notes,omitempty"`
-	Hidden           bool             `json:"hidden"`
-	Commentary       *string          `json:"commentary,omitempty"`
-	CommentaryPublic *bool            `json:"commentaryPublic,omitempty"`
-	CommentaryAt     *string          `json:"commentaryAt,omitempty"`
-	Score            *float64         `json:"score"`
-	Rank             *int             `json:"rank"`
-	Dimensions       []modelDimension `json:"dimensions"`
-	ScoredCount      int              `json:"scoredCount"`
-	DimensionCount   int              `json:"dimensionCount"`
+	Slug             string            `json:"slug"`
+	Name             string            `json:"name"`
+	Vendor           string            `json:"vendor"`
+	Notes            *string           `json:"notes,omitempty"`
+	Hidden           bool              `json:"hidden"`
+	Edition          *editionResponse  `json:"edition"`
+	Editions         []editionResponse `json:"editions"`
+	Commentary       *string           `json:"commentary,omitempty"`
+	CommentaryPublic *bool             `json:"commentaryPublic,omitempty"`
+	CommentaryAt     *string           `json:"commentaryAt,omitempty"`
+	Score            *float64          `json:"score"`
+	Rank             *int              `json:"rank"`
+	Dimensions       []modelDimension  `json:"dimensions"`
+	ScoredCount      int               `json:"scoredCount"`
+	DimensionCount   int               `json:"dimensionCount"`
 	// Skips lists the dimensions this model does not use.
 	Skips     []int64 `json:"skips"`
 	UpdatedAt string  `json:"updatedAt"`
@@ -91,7 +92,6 @@ func toModelResponse(m store.Model) modelResponse {
 		Name:             m.Name,
 		Vendor:           m.Vendor,
 		Notes:            m.Notes,
-		Hidden:           m.Hidden,
 		ArchivedAt:       stampString(m.ArchivedAt),
 		Commentary:       m.Commentary,
 		CommentaryPublic: m.CommentaryPublic,
@@ -102,59 +102,88 @@ func toModelResponse(m store.Model) modelResponse {
 }
 
 func (s *Server) handleListModels(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	admin := s.auth.Authenticated(r)
 	includeArchived := r.URL.Query().Get("includeArchived") == "1"
 	if includeArchived && !admin {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "请先登录")
 		return
 	}
-	models, err := s.store.ListModels(r.Context(), includeArchived)
+	if admin {
+		models, err := s.store.ListGlobalModels(ctx, includeArchived)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		out := make([]modelListItem, 0, len(models))
+		for _, m := range models {
+			notes := m.Notes
+			commentary := m.Commentary
+			commentaryPublic := m.CommentaryPublic
+			commentaryAt := m.CommentaryAt
+			out = append(out, modelListItem{
+				Slug:             m.Slug,
+				Name:             m.Name,
+				Vendor:           m.Vendor,
+				Notes:            &notes,
+				ArchivedAt:       stampString(m.ArchivedAt),
+				Commentary:       &commentary,
+				CommentaryPublic: &commentaryPublic,
+				CommentaryAt:     &commentaryAt,
+				EditionCount:     m.EditionCount,
+				ScoreCount:       m.ScoreCount,
+				ScoredDimensions: m.ScoredDimensions,
+				UpdatedAt:        m.UpdatedAt.UTC().Format(time.RFC3339),
+			})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"models": out})
+		return
+	}
+
+	ed, err := s.store.ResolveEdition(ctx, "", false)
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	if ed == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"models": []modelListItem{}})
+		return
+	}
+	models, err := s.store.ListModelsForEdition(ctx, ed.ID)
 	if err != nil {
 		s.internalError(w, err)
 		return
 	}
 	out := make([]modelListItem, 0, len(models))
 	for _, m := range models {
-		if m.Hidden && !admin {
+		if m.Hidden {
 			continue
 		}
-		item := modelListItem{
+		out = append(out, modelListItem{
 			Slug:             m.Slug,
 			Name:             m.Name,
 			Vendor:           m.Vendor,
-			Hidden:           m.Hidden,
 			ArchivedAt:       stampString(m.ArchivedAt),
 			ScoreCount:       m.ScoreCount,
 			ScoredDimensions: m.ScoredDimensions,
 			UpdatedAt:        m.UpdatedAt.UTC().Format(time.RFC3339),
-		}
-		if admin {
-			notes := m.Notes
-			item.Notes = &notes
-			commentary := m.Commentary
-			item.Commentary = &commentary
-			commentaryPublic := m.CommentaryPublic
-			item.CommentaryPublic = &commentaryPublic
-			commentaryAt := m.CommentaryAt
-			item.CommentaryAt = &commentaryAt
-		}
-		out = append(out, item)
+		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"models": out})
 }
 
 type modelCreateInput struct {
-	Name   string `json:"name"`
-	Slug   string `json:"slug"`
-	Vendor string `json:"vendor"`
-	Notes  string `json:"notes"`
+	Name        string `json:"name"`
+	Slug        string `json:"slug"`
+	Vendor      string `json:"vendor"`
+	Notes       string `json:"notes"`
+	EditionSlug string `json:"editionSlug"`
 }
 
 type modelPatch struct {
 	Name             *string `json:"name"`
 	Vendor           *string `json:"vendor"`
 	Notes            *string `json:"notes"`
-	Hidden           *bool   `json:"hidden"`
 	Commentary       *string `json:"commentary"`
 	CommentaryPublic *bool   `json:"commentaryPublic"`
 	CommentaryAt     *string `json:"commentaryAt"`
@@ -225,6 +254,7 @@ func (s *Server) handleCreateModel(w http.ResponseWriter, r *http.Request) {
 	input.Name = strings.TrimSpace(input.Name)
 	input.Slug = strings.ToLower(strings.TrimSpace(input.Slug))
 	input.Vendor = strings.TrimSpace(input.Vendor)
+	input.EditionSlug = strings.ToLower(strings.TrimSpace(input.EditionSlug))
 	fields := validateModel(input.Name, input.Slug, input.Vendor, input.Notes)
 	if input.Slug == "" {
 		if fields == nil {
@@ -236,13 +266,22 @@ func (s *Server) handleCreateModel(w http.ResponseWriter, r *http.Request) {
 		writeFields(w, http.StatusUnprocessableEntity, "validation", "请检查模型信息", fields)
 		return
 	}
-	m, err := s.store.CreateModel(r.Context(), input.Slug, input.Name, input.Vendor, input.Notes)
+	var editionID *int64
+	if input.EditionSlug != "" {
+		ed, err := s.store.EditionBySlug(r.Context(), input.EditionSlug)
+		if err != nil {
+			s.writeStoreError(w, err)
+			return
+		}
+		editionID = &ed.ID
+	}
+	m, err := s.store.CreateModel(r.Context(), input.Slug, input.Name, input.Vendor, input.Notes, editionID)
 	if err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			writeFields(w, http.StatusConflict, "conflict", "slug 已存在", map[string]string{"slug": "slug 已存在"})
 			return
 		}
-		s.internalError(w, err)
+		s.writeStoreError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, toModelResponse(m))
@@ -263,7 +302,7 @@ func (s *Server) handleUpdateModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	commentaryChanged := patch.Commentary != nil || patch.CommentaryPublic != nil || patch.CommentaryAt != nil
-	if patch.Name == nil && patch.Vendor == nil && patch.Notes == nil && patch.Hidden == nil && !commentaryChanged {
+	if patch.Name == nil && patch.Vendor == nil && patch.Notes == nil && !commentaryChanged {
 		writeFields(w, http.StatusUnprocessableEntity, "validation", "没有需要更新的字段", map[string]string{"_": "没有需要更新的字段"})
 		return
 	}
@@ -276,10 +315,6 @@ func (s *Server) handleUpdateModel(w http.ResponseWriter, r *http.Request) {
 	}
 	if patch.Notes != nil {
 		notes = *patch.Notes
-	}
-	hidden := current.Hidden
-	if patch.Hidden != nil {
-		hidden = *patch.Hidden
 	}
 	commentary, commentaryPublic, commentaryAt := current.Commentary, current.CommentaryPublic, current.CommentaryAt
 	if patch.Commentary != nil {
@@ -311,7 +346,6 @@ func (s *Server) handleUpdateModel(w http.ResponseWriter, r *http.Request) {
 		Name:             name,
 		Vendor:           vendor,
 		Notes:            notes,
-		Hidden:           hidden,
 		Commentary:       commentary,
 		CommentaryPublic: commentaryPublic,
 		CommentaryAt:     commentaryAt,
@@ -324,22 +358,94 @@ func (s *Server) handleUpdateModel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetModel(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	admin := s.auth.Authenticated(r)
-	model, err := s.store.ModelBySlug(r.Context(), r.PathValue("slug"))
+	model, err := s.store.ModelBySlug(ctx, r.PathValue("slug"))
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
-	if model.ArchivedAt != nil || (model.Hidden && !admin) {
+	if model.ArchivedAt != nil {
 		writeError(w, http.StatusNotFound, "not_found", "对象不存在")
 		return
 	}
-	snapshot, err := s.loadRanking(r.Context())
+
+	visibleEditions, hiddenByEdition, err := s.store.ListEditionsForModel(ctx, model.ID, admin, admin)
 	if err != nil {
 		s.internalError(w, err)
 		return
 	}
-	scores, err := s.store.ScoresForModel(r.Context(), model.ID)
+	editionsResp := make([]editionResponse, 0, len(visibleEditions))
+	for _, ed := range visibleEditions {
+		editionsResp = append(editionsResp, toEditionResponse(ed))
+	}
+
+	requestedEdition := strings.TrimSpace(r.URL.Query().Get("edition"))
+	var activeEdition *store.Edition
+	if requestedEdition != "" {
+		for i := range visibleEditions {
+			if strings.EqualFold(visibleEditions[i].Slug, requestedEdition) {
+				activeEdition = &visibleEditions[i]
+				break
+			}
+		}
+		if activeEdition == nil {
+			writeError(w, http.StatusNotFound, "not_found", "对象不存在")
+			return
+		}
+	} else if len(visibleEditions) == 0 {
+		if !admin {
+			writeError(w, http.StatusNotFound, "not_found", "对象不存在")
+			return
+		}
+		response := modelDetailResponse{
+			Slug:           model.Slug,
+			Name:           model.Name,
+			Vendor:         model.Vendor,
+			Hidden:         false,
+			Edition:        nil,
+			Editions:       editionsResp,
+			Dimensions:     []modelDimension{},
+			ScoredCount:    0,
+			DimensionCount: 0,
+			Skips:          []int64{},
+			UpdatedAt:      model.UpdatedAt.UTC().Format(time.RFC3339),
+		}
+		notes := model.Notes
+		response.Notes = &notes
+		commentary := model.Commentary
+		commentaryPublic := model.CommentaryPublic
+		commentaryAt := model.CommentaryAt
+		response.Commentary = &commentary
+		response.CommentaryPublic = &commentaryPublic
+		response.CommentaryAt = &commentaryAt
+		writeJSON(w, http.StatusOK, response)
+		return
+	} else {
+		defaultEd, err := s.store.ResolveEdition(ctx, "", admin)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		if defaultEd != nil {
+			for i := range visibleEditions {
+				if visibleEditions[i].ID == defaultEd.ID {
+					activeEdition = &visibleEditions[i]
+					break
+				}
+			}
+		}
+		if activeEdition == nil {
+			activeEdition = &visibleEditions[0]
+		}
+	}
+
+	snapshot, err := s.loadRanking(ctx, *activeEdition)
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	scores, err := s.store.ScoresForModelInEdition(ctx, model.ID, activeEdition.ID)
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -348,12 +454,12 @@ func (s *Server) handleGetModel(w http.ResponseWriter, r *http.Request) {
 	for _, sc := range scores {
 		notesByDimension[sc.DimensionID] = sc.Note
 	}
-	texts, err := s.store.TextsForModel(r.Context(), model.ID)
+	texts, err := s.store.TextsForModelInEdition(ctx, model.ID, activeEdition.ID)
 	if err != nil {
 		s.internalError(w, err)
 		return
 	}
-	skips, err := s.store.SkipsForModel(r.Context(), model.ID)
+	skips, err := s.store.SkipsForModelInEdition(ctx, model.ID, activeEdition.ID)
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -419,11 +525,14 @@ func (s *Server) handleGetModel(w http.ResponseWriter, r *http.Request) {
 		value := row.Rank
 		rank = &value
 	}
+	edResp := toEditionResponse(*activeEdition)
 	response := modelDetailResponse{
 		Slug:           model.Slug,
 		Name:           model.Name,
 		Vendor:         model.Vendor,
-		Hidden:         model.Hidden,
+		Hidden:         hiddenByEdition[activeEdition.ID],
+		Edition:        &edResp,
+		Editions:       editionsResp,
 		Score:          row.Score,
 		Rank:           rank,
 		Dimensions:     dimensions,

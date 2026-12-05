@@ -1,9 +1,10 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api } from "../api/client";
+import { ApiError, api } from "../api/client";
 import type { RankingModel } from "../api/types";
 import { Button, IconButton } from "../components/Button";
 import { DimensionScore } from "../components/DimensionScore";
+import { EditionSwitcher } from "../components/EditionSwitcher";
 import { Icon } from "../components/Icons";
 import { PageHeading } from "../components/PageHeading";
 import { EmptyState, ErrorState, PageLoading } from "../components/States";
@@ -20,14 +21,20 @@ import styles from "./Compare.module.css";
 
 export function Compare() {
   useDocumentTitle("模型对比");
-  const { data, loading, error, reload } = useAsyncData((signal) => api.rankings(false, signal), []);
   const session = useSession();
   const { scorePercentageMode, scorePercentageMaxMode } = useDisplayPreferences();
   const displayMode = { percentage: scorePercentageMode, maxShare: scorePercentageMaxMode };
   const toast = useToast();
   const [params, setParams] = useSearchParams();
+  const editionParam = params.get("edition")?.trim() || undefined;
+  const { data, loading, error, reload } = useAsyncData(
+    (signal) => api.rankings(false, signal, editionParam),
+    [editionParam],
+  );
   const [candidate, setCandidate] = useState("");
 
+  const activeEditionSlug = data?.edition?.slug ?? editionParam;
+  const editionQuery = activeEditionSlug ? `?edition=${encodeURIComponent(activeEditionSlug)}` : "";
   const models = data?.models ?? [];
   const dimensions = data?.dimensions ?? [];
   const requested = useMemo(() => [...new Set((params.get("models") ?? "").split(",").filter(Boolean))], [params]);
@@ -36,6 +43,13 @@ export function Compare() {
     [requested, models],
   );
   const available = models.filter((model) => !selected.some((chosen) => chosen.slug === model.slug));
+
+  const selectEdition = (nextSlug: string) => {
+    const next = new URLSearchParams(params);
+    next.set("edition", nextSlug);
+    setCandidate("");
+    setParams(next);
+  };
 
   const setSelection = (slugs: string[]) => {
     const next = new URLSearchParams(params);
@@ -72,11 +86,30 @@ export function Compare() {
   if (loading && !data) {
     content = <PageLoading label="正在加载对比" />;
   } else if (error) {
-    content = <ErrorState error={error} onRetry={reload} />;
+    if (error instanceof ApiError && error.status === 404 && editionParam) {
+      content = (
+        <EmptyState title="期次不存在或未公开" text="请切换其他已公开期次进行模型对比。">
+          <Button
+            variant="primary"
+            onClick={() => {
+              const next = new URLSearchParams(params);
+              next.delete("edition");
+              setParams(next);
+            }}
+          >
+            返回默认期次
+          </Button>
+        </EmptyState>
+      );
+    } else {
+      content = <ErrorState error={error} onRetry={reload} />;
+    }
+  } else if (data?.edition == null) {
+    content = <EmptyState title="暂无可对比期次" text="管理员发布期次后即可对比模型。" />;
   } else if (models.length === 0) {
     content = (
       <EmptyState title="尚无模型" text="管理员添加模型后即可进行对比。">
-        <Button variant="primary" onClick={() => window.location.assign("/")}>
+        <Button variant="primary" onClick={() => window.location.assign(`/${editionQuery}`)}>
           返回排行
         </Button>
       </EmptyState>
@@ -111,7 +144,7 @@ export function Compare() {
                 {selected.map((model) => (
                   <th scope="col" key={model.slug} className={styles.modelHead}>
                     <div className={styles.modelHeadTop}>
-                      <Link to={`/models/${model.slug}`} className={styles.modelName}>
+                      <Link to={`/models/${model.slug}${editionQuery}`} className={styles.modelName}>
                         {model.name}
                       </Link>
                       <IconButton label={`移出对比：${model.name}`} onClick={() => remove(model.slug)}>
@@ -163,7 +196,7 @@ export function Compare() {
             <article className={styles.card} key={model.slug}>
               <header className={styles.cardHead}>
                 <div>
-                  <Link to={`/models/${model.slug}`} className={styles.modelName}>
+                  <Link to={`/models/${model.slug}${editionQuery}`} className={styles.modelName}>
                     {model.name}
                   </Link>
                   <span className={styles.vendor}>{model.vendor || "—"}</span>
@@ -226,6 +259,14 @@ export function Compare() {
       </PageHeading>
 
       <div className={styles.toolbar}>
+        <div className={styles.picker}>
+          <EditionSwitcher
+            editions={session.editions}
+            value={activeEditionSlug}
+            onChange={selectEdition}
+            showStatusTags={session.authenticated}
+          />
+        </div>
         <div className={styles.picker}>
           <label className={ui.label} htmlFor="compare-select">
             加入模型

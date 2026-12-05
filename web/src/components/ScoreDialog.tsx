@@ -74,7 +74,7 @@ export function ScoreDialog({ open, model, rankings, onClose, onSaved }: ScoreDi
     // The detail snapshot already contains hidden models, so its effective
     // baselines are the server truth for the preview; no second board request.
     api
-      .model(slug, controller.signal)
+      .model(slug, controller.signal, rankings.edition?.slug)
       .then((data) => {
         const nextDraft: Record<number, DraftRow> = {};
         const nextOriginal: Record<number, OriginalRow> = {};
@@ -102,7 +102,7 @@ export function ScoreDialog({ open, model, rankings, onClose, onSaved }: ScoreDi
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [open, slug]);
+  }, [open, slug, rankings.edition?.slug]);
 
   const dimensions = detail?.dimensions ?? EMPTY_DIMENSIONS;
   const scoreableDimensions = useMemo(

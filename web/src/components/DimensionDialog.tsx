@@ -10,6 +10,7 @@ import styles from "./ModelDialog.module.css";
 
 interface DimensionDialogProps {
   open: boolean;
+  editionSlug: string;
   dimension?: Dimension | null;
   /** Existing group names offered as suggestions. */
   groups: string[];
@@ -17,7 +18,7 @@ interface DimensionDialogProps {
   onSaved: () => void;
 }
 
-export function DimensionDialog({ open, dimension = null, groups, onClose, onSaved }: DimensionDialogProps) {
+export function DimensionDialog({ open, editionSlug, dimension = null, groups, onClose, onSaved }: DimensionDialogProps) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [weight, setWeight] = useState("0");
@@ -79,7 +80,7 @@ export function DimensionDialog({ open, dimension = null, groups, onClose, onSav
         await api.updateDimension(dimension.id, input);
         toast("维度已更新");
       } else {
-        await api.createDimension(input);
+        await api.createDimension({ ...input, editionSlug });
         toast("维度已创建");
       }
       onSaved();

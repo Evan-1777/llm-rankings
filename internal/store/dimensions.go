@@ -7,10 +7,11 @@ import (
 	"time"
 )
 
-// Dimension is a scoring axis with its single global weight. A text dimension
+// Dimension is a scoring axis belonging to one edition. A text dimension
 // stores free-form text per model instead of a numeric score and has weight 0.
 type Dimension struct {
 	ID          int64
+	EditionID   int64
 	Name        string
 	Description string
 	Weight      int
@@ -27,16 +28,35 @@ type Dimension struct {
 }
 
 // dimensionColumns is the shared SELECT and Scan order for every dimension read.
-const dimensionColumns = "id, name, description, weight, text_mode, baseline_max, group_name, position, archived_at, created_at, updated_at"
+const dimensionColumns = "id, edition_id, name, description, weight, text_mode, baseline_max, group_name, position, archived_at, created_at, updated_at"
 
-// ListDimensions returns dimensions in display order, optionally including archived ones.
-func (s *Store) ListDimensions(ctx context.Context, includeArchived bool) ([]Dimension, error) {
-	query := `SELECT ` + dimensionColumns + ` FROM dimensions`
+// ListDimensions returns dimensions in one edition in display order, optionally including archived ones.
+func (s *Store) ListDimensions(ctx context.Context, editionID int64, includeArchived bool) ([]Dimension, error) {
+	query := `SELECT ` + dimensionColumns + ` FROM dimensions WHERE edition_id = ?`
 	if !includeArchived {
-		query += ` WHERE archived_at IS NULL`
+		query += ` AND archived_at IS NULL`
 	}
 	query += ` ORDER BY position, id`
-	rows, err := s.db.QueryContext(ctx, query)
+	rows, err := s.db.QueryContext(ctx, query, editionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []Dimension
+	for rows.Next() {
+		d, err := scanDimension(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// ListAllDimensions returns every dimension across all editions, used by full export.
+func (s *Store) ListAllDimensions(ctx context.Context) ([]Dimension, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+dimensionColumns+` FROM dimensions ORDER BY edition_id, position, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +79,7 @@ func scanDimension(row rowScanner) (Dimension, error) {
 	var baseline sql.NullFloat64
 	var group sql.NullString
 	var created, updated string
-	if err := row.Scan(&d.ID, &d.Name, &d.Description, &d.Weight, &d.TextMode, &baseline, &group, &d.Position, &archived, &created, &updated); err != nil {
+	if err := row.Scan(&d.ID, &d.EditionID, &d.Name, &d.Description, &d.Weight, &d.TextMode, &baseline, &group, &d.Position, &archived, &created, &updated); err != nil {
 		return d, err
 	}
 	if baseline.Valid {
@@ -91,15 +111,18 @@ func (s *Store) DimensionByID(ctx context.Context, id int64) (Dimension, error) 
 	return d, err
 }
 
-// CreateDimension inserts a dimension.
-func (s *Store) CreateDimension(ctx context.Context, name, description string, weight int, textMode bool, baselineMax *float64, groupName string) (Dimension, error) {
+// CreateDimension inserts a dimension into an edition.
+func (s *Store) CreateDimension(ctx context.Context, editionID int64, name, description string, weight int, textMode bool, baselineMax *float64, groupName string) (Dimension, error) {
 	now := nowStamp()
-	res, err := s.db.ExecContext(ctx, `INSERT INTO dimensions (name, description, weight, text_mode, baseline_max, group_name, position, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM dimensions), ?, ?)`,
-		name, description, weight, textMode, baselineMax, groupName, now, now)
+	res, err := s.db.ExecContext(ctx, `INSERT INTO dimensions (edition_id, name, description, weight, text_mode, baseline_max, group_name, position, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM dimensions WHERE edition_id = ?), ?, ?)`,
+		editionID, name, description, weight, textMode, baselineMax, groupName, editionID, now, now)
 	if err != nil {
 		if isUnique(err) {
 			return Dimension{}, ErrConflict
+		}
+		if isForeignKey(err) {
+			return Dimension{}, ErrNotFound
 		}
 		return Dimension{}, err
 	}
@@ -167,15 +190,22 @@ func (s *Store) DeleteDimension(ctx context.Context, id int64) error {
 	return nil
 }
 
-// ReorderDimensions replaces the display order with a complete permutation of ids.
-func (s *Store) ReorderDimensions(ctx context.Context, ids []int64) error {
+// ReorderDimensions replaces one edition's display order with a complete permutation of ids.
+func (s *Store) ReorderDimensions(ctx context.Context, editionID int64, ids []int64) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM dimensions`)
+	var exists int
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM editions WHERE id = ?`, editionID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM dimensions WHERE edition_id = ?`, editionID)
 	if err != nil {
 		return err
 	}

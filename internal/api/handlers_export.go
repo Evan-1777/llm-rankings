@@ -7,13 +7,10 @@ import (
 )
 
 type exportResponse struct {
-	Version    int                         `json:"version"`
-	ExportedAt string                      `json:"exportedAt"`
-	Dimensions []dimensionSnapshotResponse `json:"dimensions"`
-	Models     []exportModel               `json:"models"`
-	Scores     []exportScore               `json:"scores"`
-	Skips      []exportSkip                `json:"skips"`
-	Texts      []exportText                `json:"texts"`
+	Version    int             `json:"version"`
+	ExportedAt string          `json:"exportedAt"`
+	Models     []exportModel   `json:"models"`
+	Editions   []exportEdition `json:"editions"`
 }
 
 type exportModel struct {
@@ -21,13 +18,34 @@ type exportModel struct {
 	Name             string  `json:"name"`
 	Vendor           string  `json:"vendor"`
 	Notes            string  `json:"notes"`
-	Hidden           bool    `json:"hidden"`
 	ArchivedAt       *string `json:"archivedAt"`
 	Commentary       string  `json:"commentary"`
 	CommentaryPublic bool    `json:"commentaryPublic"`
 	CommentaryAt     string  `json:"commentaryAt"`
 	CreatedAt        string  `json:"createdAt"`
 	UpdatedAt        string  `json:"updatedAt"`
+}
+
+type exportEdition struct {
+	ID           int64                       `json:"id"`
+	Slug         string                      `json:"slug"`
+	Name         string                      `json:"name"`
+	Published    bool                        `json:"published"`
+	IsDefault    bool                        `json:"isDefault"`
+	Position     int                         `json:"position"`
+	RankingNotes string                      `json:"rankingNotes"`
+	CreatedAt    string                      `json:"createdAt"`
+	UpdatedAt    string                      `json:"updatedAt"`
+	Models       []exportEditionModel        `json:"models"`
+	Dimensions   []dimensionSnapshotResponse `json:"dimensions"`
+	Scores       []exportScore               `json:"scores"`
+	Skips        []exportSkip                `json:"skips"`
+	Texts        []exportText                `json:"texts"`
+}
+
+type exportEditionModel struct {
+	ModelSlug string `json:"modelSlug"`
+	Hidden    bool   `json:"hidden"`
 }
 
 type exportScore struct {
@@ -52,34 +70,18 @@ type exportText struct {
 
 func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	dims, err := s.store.ListDimensions(ctx, true)
+	models, err := s.store.ListGlobalModels(ctx, true)
 	if err != nil {
 		s.internalError(w, err)
 		return
 	}
-	models, err := s.store.ListModels(ctx, true)
-	if err != nil {
-		s.internalError(w, err)
-		return
-	}
-	scores, err := s.store.AllScores(ctx)
-	if err != nil {
-		s.internalError(w, err)
-		return
-	}
-	texts, err := s.store.AllTexts(ctx)
-	if err != nil {
-		s.internalError(w, err)
-		return
-	}
-	skips, err := s.store.AllSkips(ctx)
+	editions, err := s.store.ListEditions(ctx, true)
 	if err != nil {
 		s.internalError(w, err)
 		return
 	}
 
 	slugByID := make(map[int64]string, len(models))
-	dimensions := toDimensionResponses(dims, effectiveBaselinesFor(dims, models, scores))
 	exportModels := make([]exportModel, 0, len(models))
 	for _, m := range models {
 		slugByID[m.ID] = m.Slug
@@ -88,7 +90,6 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 			Name:             m.Name,
 			Vendor:           m.Vendor,
 			Notes:            m.Notes,
-			Hidden:           m.Hidden,
 			ArchivedAt:       stampString(m.ArchivedAt),
 			Commentary:       m.Commentary,
 			CommentaryPublic: m.CommentaryPublic,
@@ -97,44 +98,97 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 			UpdatedAt:        m.UpdatedAt.UTC().Format(time.RFC3339),
 		})
 	}
-	exportScores := make([]exportScore, 0, len(scores))
-	for _, sc := range scores {
-		exportScores = append(exportScores, exportScore{
-			ModelSlug:   slugByID[sc.ModelID],
-			DimensionID: sc.DimensionID,
-			Value:       sc.Value,
-			Note:        sc.Note,
-			UpdatedAt:   sc.UpdatedAt.UTC().Format(time.RFC3339),
-		})
-	}
 
-	exportTexts := make([]exportText, 0, len(texts))
-	for _, text := range texts {
-		exportTexts = append(exportTexts, exportText{
-			ModelSlug:   slugByID[text.ModelID],
-			DimensionID: text.DimensionID,
-			Content:     text.Content,
-			UpdatedAt:   text.UpdatedAt.UTC().Format(time.RFC3339),
-		})
-	}
+	exportEditions := make([]exportEdition, 0, len(editions))
+	for _, ed := range editions {
+		links, err := s.store.EditionModelLinks(ctx, ed.ID)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		dims, err := s.store.ListDimensions(ctx, ed.ID, true)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		activeModels, err := s.store.ListModelsForEdition(ctx, ed.ID)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		scores, err := s.store.ScoresForEdition(ctx, ed.ID)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		skips, err := s.store.SkipsForEdition(ctx, ed.ID)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		texts, err := s.store.TextsForEdition(ctx, ed.ID)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
 
-	exportSkips := make([]exportSkip, 0, len(skips))
-	for _, skip := range skips {
-		exportSkips = append(exportSkips, exportSkip{
-			ModelSlug:   slugByID[skip.ModelID],
-			DimensionID: skip.DimensionID,
+		edModels := make([]exportEditionModel, 0, len(links))
+		for _, l := range links {
+			edModels = append(edModels, exportEditionModel{
+				ModelSlug: l.ModelSlug,
+				Hidden:    l.Hidden,
+			})
+		}
+		edScores := make([]exportScore, 0, len(scores))
+		for _, sc := range scores {
+			edScores = append(edScores, exportScore{
+				ModelSlug:   slugByID[sc.ModelID],
+				DimensionID: sc.DimensionID,
+				Value:       sc.Value,
+				Note:        sc.Note,
+				UpdatedAt:   sc.UpdatedAt.UTC().Format(time.RFC3339),
+			})
+		}
+		edSkips := make([]exportSkip, 0, len(skips))
+		for _, skip := range skips {
+			edSkips = append(edSkips, exportSkip{
+				ModelSlug:   slugByID[skip.ModelID],
+				DimensionID: skip.DimensionID,
+			})
+		}
+		edTexts := make([]exportText, 0, len(texts))
+		for _, text := range texts {
+			edTexts = append(edTexts, exportText{
+				ModelSlug:   slugByID[text.ModelID],
+				DimensionID: text.DimensionID,
+				Content:     text.Content,
+				UpdatedAt:   text.UpdatedAt.UTC().Format(time.RFC3339),
+			})
+		}
+		exportEditions = append(exportEditions, exportEdition{
+			ID:           ed.ID,
+			Slug:         ed.Slug,
+			Name:         ed.Name,
+			Published:    ed.Published,
+			IsDefault:    ed.IsDefault,
+			Position:     ed.Position,
+			RankingNotes: ed.RankingNotes,
+			CreatedAt:    ed.CreatedAt.UTC().Format(time.RFC3339),
+			UpdatedAt:    ed.UpdatedAt.UTC().Format(time.RFC3339),
+			Models:       edModels,
+			Dimensions:   toDimensionResponses(dims, effectiveBaselinesFor(dims, activeModels, scores)),
+			Scores:       edScores,
+			Skips:        edSkips,
+			Texts:        edTexts,
 		})
 	}
 
 	now := s.now().UTC()
 	payload, err := json.MarshalIndent(exportResponse{
-		Version:    1,
+		Version:    2,
 		ExportedAt: now.Format(time.RFC3339),
-		Dimensions: dimensions,
 		Models:     exportModels,
-		Scores:     exportScores,
-		Skips:      exportSkips,
-		Texts:      exportTexts,
+		Editions:   exportEditions,
 	}, "", "  ")
 	if err != nil {
 		s.internalError(w, err)

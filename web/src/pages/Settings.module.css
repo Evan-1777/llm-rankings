@@ -59,6 +59,45 @@
   align-items: center;
 }
 
+.editionCols,
+.editionRow {
+  display: grid;
+  grid-template-columns: 60px minmax(0, 1.3fr) minmax(0, 0.8fr) 120px 140px auto;
+  gap: 16px;
+}
+
+.editionRow {
+  align-items: center;
+  min-height: 76px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.editionRow:hover {
+  background: var(--surface);
+}
+
+.editionActionText {
+  min-height: 28px;
+  padding: 3px 8px;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  font-size: 11px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.editionActionText:hover:not(:disabled) {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.editionActionActive {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+
 .dimCols {
   display: grid;
   grid-template-columns: 26px 60px minmax(0, 1fr) 80px 112px 168px 132px;
@@ -67,7 +106,7 @@
 
 .modelCols {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1.4fr) minmax(0, 1fr) 80px 174px;
+  grid-template-columns: 44px minmax(0, 1.4fr) minmax(0, 1fr) 90px 150px;
   gap: 16px;
 }
 
@@ -90,7 +129,7 @@
 }
 
 .modelRow {
-  grid-template-columns: 44px minmax(0, 1.4fr) minmax(0, 1fr) 80px 174px;
+  grid-template-columns: 44px minmax(0, 1.4fr) minmax(0, 1fr) 90px 150px;
 }
 
 .dimRow:hover,
@@ -498,6 +537,12 @@
 }
 
 @media (max-width: 900px) {
+  .editionCols,
+  .editionRow {
+    grid-template-columns: 44px minmax(0, 1.2fr) minmax(0, 0.7fr) 100px 110px auto;
+    gap: 10px;
+  }
+
   .dimCols,
   .dimRow {
     grid-template-columns: 24px 44px minmax(0, 1fr) 56px 96px 150px 124px;
@@ -513,7 +558,7 @@
 
   .modelCols,
   .modelRow {
-    grid-template-columns: 34px minmax(0, 1.3fr) minmax(0, 0.9fr) 64px 166px;
+    grid-template-columns: 34px minmax(0, 1.3fr) minmax(0, 0.9fr) 74px 140px;
     gap: 10px;
   }
 
@@ -545,7 +590,8 @@
   }
 
   .dimRow,
-  .modelRow {
+  .modelRow,
+  .editionRow {
     grid-template-columns: 26px minmax(0, 1fr) auto;
     grid-template-areas:
       "index name actions"
@@ -553,6 +599,36 @@
     gap: 4px 10px;
     min-height: 0;
     padding: 14px 0;
+  }
+
+  .editionRow {
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    grid-template-areas:
+      "handle name actions"
+      "handle meta actions"
+      "editionActions editionActions editionActions";
+    gap: 6px 10px;
+  }
+
+  .editionRow .rowActions {
+    grid-area: editionActions;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .editionRow .slug {
+    grid-area: meta;
+    justify-self: start;
+  }
+
+  .editionRow .status {
+    grid-area: actions;
+    justify-self: end;
+  }
+
+  .editionActionText {
+    min-height: 40px;
+    padding: 6px 10px;
   }
 
   .dimRow {
@@ -616,7 +692,7 @@
   }
 
   .scoreCount::before {
-    content: "完整度 ";
+    content: "参评 ";
     font-family: var(--font-sans);
     font-size: 10px;
     color: var(--ink-3);

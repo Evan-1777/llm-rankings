@@ -3,6 +3,13 @@ import type {
   Dimension,
   DimensionInput,
   DisplaySettings,
+  Edition,
+  EditionCopyInput,
+  EditionInput,
+  EditionModelEntry,
+  EditionModelsSyncInput,
+  EditionPatch,
+  EditionSummary,
   ErrorEnvelope,
   ModelDetail,
   ModelInput,
@@ -76,35 +83,92 @@ export const api = {
     }),
   logout: () => request<{ authenticated: boolean }>("/api/auth/logout", { method: "POST" }),
 
-  rankings: (includeHidden: boolean, signal?: AbortSignal) =>
-    request<Rankings>(`/api/rankings${includeHidden ? "?includeHidden=1" : ""}`, { signal }),
+  rankings: (
+    includeHidden: boolean,
+    signal?: AbortSignal,
+    edition?: string,
+    dimensionId?: number,
+  ) => {
+    const params = new URLSearchParams();
+    if (includeHidden) params.set("includeHidden", "1");
+    if (edition) params.set("edition", edition);
+    if (dimensionId != null && Number.isFinite(dimensionId) && dimensionId > 0) {
+      params.set("dimensionId", String(dimensionId));
+    }
+    const qs = params.toString();
+    return request<Rankings>(`/api/rankings${qs ? `?${qs}` : ""}`, { signal });
+  },
+
+  editions: (signal?: AbortSignal) =>
+    request<{ editions: EditionSummary[]; defaultEditionSlug: string | null }>("/api/editions", { signal }),
+  createEdition: (input: EditionInput) =>
+    request<Edition>("/api/editions", { method: "POST", body: JSON.stringify(input) }),
+  updateEdition: (slug: string, patch: EditionPatch) =>
+    request<Edition>(`/api/editions/${encodeURIComponent(slug)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  reorderEditions: (ids: number[]) =>
+    request<void>("/api/editions/order", { method: "PUT", body: JSON.stringify({ ids }) }),
+  copyEdition: (slug: string, input: EditionCopyInput) =>
+    request<Edition>(`/api/editions/${encodeURIComponent(slug)}/copy`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  deleteEdition: (slug: string) =>
+    request<void>(`/api/editions/${encodeURIComponent(slug)}`, { method: "DELETE" }),
+  editionModels: (slug: string, signal?: AbortSignal) =>
+    request<{ edition: Edition; models: EditionModelEntry[] }>(
+      `/api/editions/${encodeURIComponent(slug)}/models`,
+      { signal },
+    ),
+  syncEditionModels: (slug: string, input: EditionModelsSyncInput) =>
+    request<{ edition: Edition; models: EditionModelEntry[] }>(
+      `/api/editions/${encodeURIComponent(slug)}/models`,
+      { method: "PUT", body: JSON.stringify(input) },
+    ),
 
   displaySettings: (signal?: AbortSignal) => request<DisplaySettings>("/api/display-settings", { signal }),
   updateDisplaySettings: (input: DisplaySettings) =>
     request<DisplaySettings>("/api/display-settings", { method: "PUT", body: JSON.stringify(input) }),
 
-  dimensions: (includeArchived: boolean, signal?: AbortSignal) =>
-    request<{ dimensions: Dimension[] }>(
-      `/api/dimensions${includeArchived ? "?includeArchived=1" : ""}`,
+  dimensions: (includeArchived: boolean, signal?: AbortSignal, edition?: string) => {
+    const params = new URLSearchParams();
+    if (includeArchived) params.set("includeArchived", "1");
+    if (edition) params.set("edition", edition);
+    const qs = params.toString();
+    return request<{ edition: Edition | null; dimensions: Dimension[] }>(
+      `/api/dimensions${qs ? `?${qs}` : ""}`,
       { signal },
-    ),
+    );
+  },
   createDimension: (input: DimensionInput) =>
     request<Dimension>("/api/dimensions", { method: "POST", body: JSON.stringify(input) }),
-  updateDimension: (id: number, input: Partial<DimensionInput>) =>
+  updateDimension: (id: number, input: Partial<Omit<DimensionInput, "editionSlug">>) =>
     request<Dimension>(`/api/dimensions/${id}`, { method: "PATCH", body: JSON.stringify(input) }),
   setDimensionArchived: (id: number, archived: boolean) =>
     request<Dimension>(`/api/dimensions/${id}/${archived ? "archive" : "restore"}`, { method: "POST" }),
   deleteDimension: (id: number) => request<void>(`/api/dimensions/${id}`, { method: "DELETE" }),
-  reorderDimensions: (ids: number[]) =>
-    request<void>("/api/dimensions/order", { method: "PUT", body: JSON.stringify({ ids }) }),
+  reorderDimensions: (editionSlug: string, ids: number[]) =>
+    request<void>("/api/dimensions/order", {
+      method: "PUT",
+      body: JSON.stringify({ editionSlug, ids }),
+    }),
 
   models: (includeArchived: boolean, signal?: AbortSignal) =>
     request<{ models: ModelSummary[] }>(
       `/api/models${includeArchived ? "?includeArchived=1" : ""}`,
       { signal },
     ),
-  model: (slug: string, signal?: AbortSignal) =>
-    request<ModelDetail>(`/api/models/${encodeURIComponent(slug)}`, { signal }),
+  model: (slug: string, signal?: AbortSignal, edition?: string) => {
+    const params = new URLSearchParams();
+    if (edition) params.set("edition", edition);
+    const qs = params.toString();
+    return request<ModelDetail>(
+      `/api/models/${encodeURIComponent(slug)}${qs ? `?${qs}` : ""}`,
+      { signal },
+    );
+  },
   createModel: (input: ModelInput) =>
     request<ModelResponse>("/api/models", { method: "POST", body: JSON.stringify(input) }),
   updateModel: (slug: string, patch: ModelPatch) =>
@@ -114,11 +178,6 @@ export const api = {
     }),
   deleteModel: (slug: string) =>
     request<void>(`/api/models/${encodeURIComponent(slug)}`, { method: "DELETE" }),
-  setModelHidden: (slug: string, hidden: boolean) =>
-    request<ModelResponse>(`/api/models/${encodeURIComponent(slug)}`, {
-      method: "PATCH",
-      body: JSON.stringify({ hidden }),
-    }),
   setModelArchived: (slug: string, archived: boolean) =>
     request<ModelResponse>(
       `/api/models/${encodeURIComponent(slug)}/${archived ? "archive" : "restore"}`,

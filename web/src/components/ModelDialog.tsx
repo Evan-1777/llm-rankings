@@ -13,6 +13,7 @@ interface ModelDialogProps {
   open: boolean;
   model?: ModelSummary | null;
   models?: ReadonlyArray<{ vendor: string }>;
+  editionSlug?: string;
   onClose: () => void;
   onSaved: () => void;
 }
@@ -20,7 +21,7 @@ interface ModelDialogProps {
 const EXISTING_VENDOR = "existing:";
 const NEW_VENDOR = "new";
 
-export function ModelDialog({ open, model = null, models = [], onClose, onSaved }: ModelDialogProps) {
+export function ModelDialog({ open, model = null, models = [], editionSlug, onClose, onSaved }: ModelDialogProps) {
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [vendor, setVendor] = useState("");
@@ -120,7 +121,13 @@ export function ModelDialog({ open, model = null, models = [], onClose, onSaved 
         });
         toast("模型已更新");
       } else {
-        await api.createModel({ name: name.trim(), slug: slug.trim(), vendor: vendor.trim(), notes });
+        await api.createModel({
+          name: name.trim(),
+          slug: slug.trim(),
+          vendor: vendor.trim(),
+          notes,
+          editionSlug,
+        });
         toast("模型已创建");
       }
       onSaved();

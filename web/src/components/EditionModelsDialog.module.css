@@ -1,0 +1,158 @@
+.filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.searchInput {
+  flex: 1 1 180px;
+  min-width: 140px;
+  height: 36px;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.searchInput:focus {
+  border-color: var(--ink);
+  outline: none;
+}
+
+.vendorSelect {
+  height: 36px;
+  min-width: 130px;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.filterToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  font-size: 12px;
+}
+
+.filterToggleActive {
+  border-color: var(--ink);
+  background: var(--hover);
+  font-weight: 500;
+}
+
+.list {
+  max-height: 360px;
+  overflow-y: auto;
+  border-top: 1px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 4px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.row:last-child {
+  border-bottom: 0;
+}
+
+.checkLabel {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+
+.modelMeta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.modelName {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.vendor {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.scoreBadge {
+  padding: 1px 6px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-2);
+}
+
+.retainedBadge {
+  border-color: var(--signal);
+  color: var(--signal);
+  background: var(--signal-soft);
+}
+
+.hiddenBtn {
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  font-size: 12px;
+  color: var(--ink-2);
+  flex: none;
+}
+
+.hiddenBtnActive {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.hiddenBtn:disabled {
+  opacity: 0.4;
+}
+
+.empty {
+  padding: 24px 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+
+.summaryBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-3);
+  flex-wrap: wrap;
+}
+
+@media (max-width: 960px) {
+  .hiddenBtn,
+  .filterToggle,
+  .searchInput,
+  .vendorSelect {
+    min-height: 44px;
+  }
+}

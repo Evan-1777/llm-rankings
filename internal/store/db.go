@@ -26,8 +26,10 @@ var (
 	ErrTextDimension = errors.New("dimension stores text")
 	// ErrNumericDimension means text was sent to a numeric dimension.
 	ErrNumericDimension = errors.New("dimension stores numeric scores")
-	// ErrOrderMismatch means a reorder payload is not the current dimension set.
-	ErrOrderMismatch = errors.New("dimension order mismatch")
+	// ErrOrderMismatch means a reorder payload is not the current dimension or edition set.
+	ErrOrderMismatch = errors.New("order mismatch")
+	// ErrNotInEdition means a model does not participate in the target dimension's edition.
+	ErrNotInEdition = errors.New("model is not in edition")
 )
 
 const timeLayout = "2006-01-02T15:04:05.000000000Z07:00"
@@ -83,14 +85,28 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	}
 	sort.Strings(names)
 
+	var pending []string
 	for _, name := range names {
 		var applied int
 		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, name).Scan(&applied); err != nil {
 			return fmt.Errorf("check migration %s: %w", name, err)
 		}
-		if applied > 0 {
-			continue
+		if applied == 0 {
+			pending = append(pending, name)
 		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+
+	if _, err := db.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+		return fmt.Errorf("disable foreign keys for migration: %w", err)
+	}
+	defer func() {
+		_, _ = db.ExecContext(context.Background(), `PRAGMA foreign_keys = ON`)
+	}()
+
+	for _, name := range pending {
 		body, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			return fmt.Errorf("read migration %s: %w", name, err)
@@ -111,13 +127,34 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("commit migration %s: %w", name, err)
 		}
 	}
+
+	if _, err := db.ExecContext(ctx, `PRAGMA foreign_keys = ON`); err != nil {
+		return fmt.Errorf("enable foreign keys after migration: %w", err)
+	}
+	rows, err := db.QueryContext(ctx, `PRAGMA foreign_key_check`)
+	if err != nil {
+		return fmt.Errorf("check foreign keys after migration: %w", err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		var table, parent string
+		var rowid sql.NullInt64
+		var fkid int
+		if err := rows.Scan(&table, &rowid, &parent, &fkid); err != nil {
+			return fmt.Errorf("scan foreign key violation: %w", err)
+		}
+		return fmt.Errorf("foreign key violation after migration: table=%s rowid=%d parent=%s fkid=%d", table, rowid.Int64, parent, fkid)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate foreign key check: %w", err)
+	}
 	return nil
 }
 
 func nowStamp() string { return time.Now().UTC().Format(timeLayout) }
 
 func parseStamp(raw string) (time.Time, error) {
-	return time.Parse(timeLayout, raw)
+	return time.Parse(time.RFC3339Nano, raw)
 }
 
 func stampOrNil(raw sql.NullString) (*time.Time, error) {
@@ -150,40 +187,46 @@ type Counts struct {
 	ScoredModels int
 }
 
-// MaxUpdatedAt returns the newest timestamp across models, scores, skips,
-// dimensions and dimension texts, or nil when the database is empty.
-func (s *Store) MaxUpdatedAt(ctx context.Context) (*time.Time, error) {
+// MaxUpdatedAtForEdition returns the newest timestamp across edition metadata,
+// edition participants, scores, skips, dimensions and dimension texts for editionID,
+// or nil when no timestamps apply.
+func (s *Store) MaxUpdatedAtForEdition(ctx context.Context, editionID int64) (*time.Time, error) {
 	var raw sql.NullString
 	err := s.db.QueryRowContext(ctx, `SELECT MAX(updated_at) FROM (
-		SELECT updated_at FROM models
-		UNION ALL SELECT updated_at FROM scores
-		UNION ALL SELECT created_at AS updated_at FROM score_skips
-		UNION ALL SELECT updated_at FROM dimensions
-		UNION ALL SELECT updated_at FROM dimension_texts
-	)`).Scan(&raw)
+		SELECT updated_at FROM editions WHERE id = ?
+		UNION ALL SELECT updated_at FROM edition_models WHERE edition_id = ?
+		UNION ALL SELECT m.updated_at FROM models m JOIN edition_models em ON em.model_id = m.id WHERE em.edition_id = ?
+		UNION ALL SELECT sc.updated_at FROM scores sc JOIN dimensions d ON d.id = sc.dimension_id WHERE d.edition_id = ?
+		UNION ALL SELECT sk.created_at AS updated_at FROM score_skips sk JOIN dimensions d ON d.id = sk.dimension_id WHERE d.edition_id = ?
+		UNION ALL SELECT updated_at FROM dimensions WHERE edition_id = ?
+		UNION ALL SELECT dt.updated_at FROM dimension_texts dt JOIN dimensions d ON d.id = dt.dimension_id WHERE d.edition_id = ?
+	)`, editionID, editionID, editionID, editionID, editionID, editionID, editionID).Scan(&raw)
 	if err != nil {
 		return nil, err
 	}
 	return stampOrNil(raw)
 }
 
-// Counts returns model, enabled-dimension and scored-model counts. A scored
-// model has at least one enabled, positively weighted dimension it has not
-// skipped, matching the ranking's own "已评分" definition.
-func (s *Store) Counts(ctx context.Context) (Counts, error) {
+// CountsForEdition returns visible participating model, enabled-dimension and
+// scored-model counts for one edition.
+func (s *Store) CountsForEdition(ctx context.Context, editionID int64) (Counts, error) {
 	var c Counts
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM models WHERE archived_at IS NULL AND hidden = 0`).Scan(&c.Models); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*)
+		FROM edition_models em
+		JOIN models m ON m.id = em.model_id
+		WHERE em.edition_id = ? AND m.archived_at IS NULL AND em.hidden = 0`, editionID).Scan(&c.Models); err != nil {
 		return c, err
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dimensions WHERE archived_at IS NULL`).Scan(&c.Dimensions); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dimensions WHERE edition_id = ? AND archived_at IS NULL`, editionID).Scan(&c.Dimensions); err != nil {
 		return c, err
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT s.model_id)
-		FROM scores s
-		JOIN dimensions d ON d.id = s.dimension_id
-		JOIN models m ON m.id = s.model_id
-		WHERE d.archived_at IS NULL AND d.weight > 0 AND m.archived_at IS NULL AND m.hidden = 0
-			AND NOT EXISTS (SELECT 1 FROM score_skips sk WHERE sk.model_id = s.model_id AND sk.dimension_id = s.dimension_id)`).Scan(&c.ScoredModels); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT sc.model_id)
+		FROM scores sc
+		JOIN dimensions d ON d.id = sc.dimension_id
+		JOIN edition_models em ON em.edition_id = d.edition_id AND em.model_id = sc.model_id
+		JOIN models m ON m.id = sc.model_id
+		WHERE d.edition_id = ? AND d.archived_at IS NULL AND d.weight > 0 AND m.archived_at IS NULL AND em.hidden = 0
+			AND NOT EXISTS (SELECT 1 FROM score_skips sk WHERE sk.model_id = sc.model_id AND sk.dimension_id = sc.dimension_id)`, editionID).Scan(&c.ScoredModels); err != nil {
 		return c, err
 	}
 	return c, nil

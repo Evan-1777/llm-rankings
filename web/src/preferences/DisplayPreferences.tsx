@@ -22,12 +22,9 @@ interface DisplayPreferencesValue {
   scorePercentageMaxMode: boolean;
   /** Site-wide setting: anonymous visitors only see the maintenance page. */
   maintenanceMode: boolean;
-  /** Site-wide Markdown notes shown below the rankings; empty when unset. */
-  rankingNotes: string;
   setScorePercentageMode: (value: boolean) => Promise<void>;
   setScorePercentageMaxMode: (value: boolean) => Promise<void>;
   setMaintenanceMode: (value: boolean) => Promise<void>;
-  saveRankingNotes: (notes: string) => Promise<SaveSettingsResult>;
   /** Initial read failed; site writes stay disabled until a retry succeeds. */
   readError: Error | null;
   retrying: boolean;
@@ -42,11 +39,9 @@ const DisplayPreferencesContext = createContext<DisplayPreferencesValue>({
   scorePercentageMode: false,
   scorePercentageMaxMode: false,
   maintenanceMode: false,
-  rankingNotes: "",
   setScorePercentageMode: async () => {},
   setScorePercentageMaxMode: async () => {},
   setMaintenanceMode: async () => {},
-  saveRankingNotes: async () => ({ ok: false }),
   readError: null,
   retrying: false,
   retryRead: () => {},
@@ -60,7 +55,6 @@ export function DisplayPreferencesProvider({ children }: { children: ReactNode }
   const [scorePercentageMode, setPercentage] = useState(false);
   const [scorePercentageMaxMode, setPercentageMax] = useState(false);
   const [maintenanceMode, setMaintenance] = useState(false);
-  const [rankingNotes, setRankingNotes] = useState("");
   const [readError, setReadError] = useState<Error | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -70,7 +64,6 @@ export function DisplayPreferencesProvider({ children }: { children: ReactNode }
     setPercentage(settings.scorePercentageMode);
     setPercentageMax(settings.scorePercentageMaxMode);
     setMaintenance(settings.maintenanceMode);
-    setRankingNotes(settings.rankingNotes);
   }, []);
 
   // A read failure keeps the default absolute scores and must not block the page.
@@ -113,7 +106,7 @@ export function DisplayPreferencesProvider({ children }: { children: ReactNode }
 
   const saveSiteSettings = useCallback(
     async (next: DisplaySettings): Promise<SaveSettingsResult> => {
-      const previous = { scorePercentageMode, scorePercentageMaxMode, maintenanceMode, rankingNotes };
+      const previous = { scorePercentageMode, scorePercentageMaxMode, maintenanceMode };
       applySettings(next);
       setSaving(true);
       try {
@@ -130,36 +123,31 @@ export function DisplayPreferencesProvider({ children }: { children: ReactNode }
         setSaving(false);
       }
     },
-    [applySettings, scorePercentageMode, scorePercentageMaxMode, maintenanceMode, rankingNotes, toast],
+    [applySettings, scorePercentageMode, scorePercentageMaxMode, maintenanceMode, toast],
   );
 
   const setScorePercentageMode = useCallback(
     (value: boolean) =>
-      saveSiteSettings({ scorePercentageMode: value, scorePercentageMaxMode, maintenanceMode, rankingNotes }).then(
+      saveSiteSettings({ scorePercentageMode: value, scorePercentageMaxMode, maintenanceMode }).then(
         () => undefined,
       ),
-    [saveSiteSettings, scorePercentageMaxMode, maintenanceMode, rankingNotes],
+    [saveSiteSettings, scorePercentageMaxMode, maintenanceMode],
   );
 
   const setScorePercentageMaxMode = useCallback(
     (value: boolean) =>
-      saveSiteSettings({ scorePercentageMode, scorePercentageMaxMode: value, maintenanceMode, rankingNotes }).then(
+      saveSiteSettings({ scorePercentageMode, scorePercentageMaxMode: value, maintenanceMode }).then(
         () => undefined,
       ),
-    [saveSiteSettings, scorePercentageMode, maintenanceMode, rankingNotes],
+    [saveSiteSettings, scorePercentageMode, maintenanceMode],
   );
 
   const setMaintenanceMode = useCallback(
     (value: boolean) =>
-      saveSiteSettings({ scorePercentageMode, scorePercentageMaxMode, maintenanceMode: value, rankingNotes }).then(
+      saveSiteSettings({ scorePercentageMode, scorePercentageMaxMode, maintenanceMode: value }).then(
         () => undefined,
       ),
-    [saveSiteSettings, scorePercentageMode, scorePercentageMaxMode, rankingNotes],
-  );
-
-  const saveRankingNotes = useCallback(
-    (notes: string) => saveSiteSettings({ scorePercentageMode, scorePercentageMaxMode, maintenanceMode, rankingNotes: notes }),
-    [saveSiteSettings, scorePercentageMode, scorePercentageMaxMode, maintenanceMode],
+    [saveSiteSettings, scorePercentageMode, scorePercentageMaxMode],
   );
 
   const contextValue = useMemo(
@@ -169,11 +157,9 @@ export function DisplayPreferencesProvider({ children }: { children: ReactNode }
       scorePercentageMode,
       scorePercentageMaxMode,
       maintenanceMode,
-      rankingNotes,
       setScorePercentageMode,
       setScorePercentageMaxMode,
       setMaintenanceMode,
-      saveRankingNotes,
       readError,
       retrying,
       retryRead,
@@ -186,11 +172,9 @@ export function DisplayPreferencesProvider({ children }: { children: ReactNode }
       scorePercentageMode,
       scorePercentageMaxMode,
       maintenanceMode,
-      rankingNotes,
       setScorePercentageMode,
       setScorePercentageMaxMode,
       setMaintenanceMode,
-      saveRankingNotes,
       readError,
       retrying,
       retryRead,

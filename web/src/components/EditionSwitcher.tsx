@@ -1,0 +1,58 @@
+import { useId } from "react";
+import type { Edition } from "../api/types";
+import styles from "./EditionSwitcher.module.css";
+
+export interface EditionSwitcherProps {
+  editions: Edition[];
+  value: string | null | undefined;
+  onChange: (slug: string) => void;
+  showStatusTags?: boolean;
+  disabled?: boolean;
+  label?: string;
+}
+
+export function EditionSwitcher({
+  editions,
+  value,
+  onChange,
+  showStatusTags = false,
+  disabled = false,
+  label = "期次",
+}: EditionSwitcherProps) {
+  const selectId = useId();
+  if (editions.length === 0) return null;
+
+  const active = editions.find((item) => item.slug === value) ?? editions[0];
+
+  return (
+    <div className={styles.wrap}>
+      <label htmlFor={selectId} className={styles.label}>
+        {label}
+      </label>
+      <select
+        id={selectId}
+        className={styles.select}
+        value={active.slug}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {editions.map((ed) => {
+          const tags: string[] = [];
+          if (showStatusTags) {
+            if (!ed.published) tags.push("草稿");
+            if (ed.isDefault) tags.push("默认");
+          }
+          const suffix = tags.length > 0 ? `（${tags.join(" · ")}）` : "";
+          return (
+            <option key={ed.slug} value={ed.slug}>
+              {ed.name}
+              {suffix}
+            </option>
+          );
+        })}
+      </select>
+      {showStatusTags && !active.published ? <span className={styles.draftTag}>草稿</span> : null}
+      {showStatusTags && active.isDefault ? <span className={styles.defaultTag}>默认</span> : null}
+    </div>
+  );
+}

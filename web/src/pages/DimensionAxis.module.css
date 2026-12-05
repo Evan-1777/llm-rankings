@@ -1,5 +1,5 @@
 .page {
-  padding-bottom: 108px;
+  padding-bottom: 120px;
 }
 
 .topNav {
@@ -9,6 +9,30 @@
   gap: 12px;
   padding: 20px 0 4px;
   flex-wrap: wrap;
+}
+
+.navLeft {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.editionBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.draftTag {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--signal);
 }
 
 .dimSwitch {
@@ -37,387 +61,19 @@
   border-color: var(--ink-3);
 }
 
-.workspace {
+.lowerGrid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 28px;
-  margin-top: 24px;
-  align-items: start;
-}
-
-.axisBoard {
-  display: flex;
-  align-items: flex-start;
-  min-width: 0;
-  border-top: 1px solid var(--ink);
-  border-bottom: 1px solid var(--ink);
-  background: var(--paper);
-}
-
-.spine {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  padding: 12px 0 12px 12px;
-  border-left: 1px solid var(--rule);
-}
-
-.emptyCanvas {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 240px;
-  border: 1px dashed var(--rule);
-  background: var(--surface);
-  color: var(--ink-2);
-  font-size: 13px;
-  transition: border-color 120ms var(--ease), background-color 120ms var(--ease);
-}
-
-.emptyCanvasActive {
-  border-color: var(--signal);
-  background: var(--signal-soft);
-  color: var(--signal);
-}
-
-.edgeZone {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 28px;
-  padding: 0 12px;
-  border: 1px dashed transparent;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--ink-3);
-  transition: border-color 120ms var(--ease), background-color 120ms var(--ease), color 120ms var(--ease);
-}
-
-.edgeZoneActive {
-  border-color: var(--signal);
-  background: var(--signal-soft);
-  color: var(--signal);
-}
-
-.nodeRow {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 54px;
-  padding: 8px 10px;
-  border: 1px solid var(--rule);
-  border-left-width: 2px;
-  background: var(--surface);
-  transition: border-color 120ms var(--ease), background-color 120ms var(--ease);
-}
-
-.nodeRow:hover {
-  border-color: var(--ink-3);
-}
-
-.nodeAnchored {
-  border-left-color: var(--signal);
-  background: var(--signal-soft);
-}
-
-.nodeAffected {
-  border-color: var(--ink);
-  background: var(--hover);
-}
-
-.nodeDropTie {
-  border-color: var(--signal);
-  background: var(--signal-soft);
-}
-
-.nodeDragging {
-  opacity: 0.45;
-}
-
-.dragGrip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 34px;
-  color: var(--ink-3);
-  cursor: grab;
-  flex: none;
-}
-
-.nodeRank {
-  width: 24px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-3);
-  flex: none;
-}
-
-.axisIconBtn {
-  width: 34px;
-  height: 34px;
-  flex: none;
-}
-
-.nodeIdentity {
-  flex: 1;
-  min-width: 0;
-}
-
-.nodeNameLine {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.nodeName {
-  font-size: 15px;
-  font-weight: 500;
-  line-height: 1.25;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.nodeHiddenName {
-  color: var(--ink-3);
-}
-
-.hiddenBadge {
-  flex: none;
-  padding: 1px 4px;
-  border: 1px solid var(--rule);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 1.2;
-  color: var(--ink-3);
-}
-
-.nodeVendor {
-  margin-top: 2px;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ink-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dropBadge {
-  flex: none;
-  padding: 2px 6px;
-  border: 1px solid var(--signal);
-  background: var(--paper);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--signal);
-}
-
-.nodeDeltaTag {
-  flex: none;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-.rankUp {
-  color: var(--score-high-rule);
-}
-
-.rankDown {
-  color: var(--signal);
-}
-
-.scoreInput {
-  width: 72px;
-  height: 36px;
-  padding: 0 4px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  font-family: var(--font-mono);
-  font-size: 20px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  flex: none;
-  transition: border-color 120ms var(--ease), background-color 120ms var(--ease);
-}
-
-.scoreInput:hover:not(:disabled) {
-  border-bottom-color: var(--rule);
-}
-
-.scoreInput:focus-visible {
-  outline: none;
-  border-bottom-color: var(--ink);
-  background: var(--paper);
-}
-
-.scoreInputInvalid,
-.scoreInputInvalid:focus-visible {
-  border-bottom-color: var(--signal);
-  color: var(--signal);
-}
-
-.nodeActions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  opacity: 0.72;
-  transition: opacity 120ms var(--ease);
-}
-
-.nodeRow:hover .nodeActions,
-.nodeRow:focus-within .nodeActions {
-  opacity: 1;
-}
-
-.gapSegment {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-left: 18px;
-  transition: background-color 120ms var(--ease);
-}
-
-.gapSegment::before {
-  content: "";
-  position: absolute;
-  left: 24px;
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  background: var(--rule);
-}
-
-.gapTie::before {
-  width: 3px;
-  left: 23px;
-  background: transparent;
-  border-left: 1px solid var(--ink-3);
-  border-right: 1px solid var(--ink-3);
-}
-
-.gapActive {
-  background: var(--signal-soft);
-  outline: 1px dashed var(--signal);
-}
-
-.gapControl {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 8px;
-  border: 1px solid var(--rule);
-  background: var(--paper);
-}
-
-.gapTie .gapControl {
-  height: 26px;
-}
-
-.gapPrefix {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--ink-3);
-}
-
-.deltaInput {
-  width: 44px;
-  height: 22px;
-  border: 0;
-  border-bottom: 1px solid transparent;
-  background: transparent;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-.deltaInput:hover:not(:disabled) {
-  border-bottom-color: var(--ink-3);
-}
-
-.deltaInput:focus-visible {
-  outline: none;
-  border-bottom-color: var(--ink);
-}
-
-.deltaStep {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border: 1px solid var(--rule);
-  background: var(--surface);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1;
-  color: var(--ink-2);
-  opacity: 0;
-  transition: opacity 120ms var(--ease), border-color 120ms var(--ease);
-}
-
-.gapSegment:hover .deltaStep,
-.gapSegment:focus-within .deltaStep {
-  opacity: 1;
-}
-
-.deltaStep:hover:not(:disabled) {
-  border-color: var(--ink);
-  color: var(--ink);
-}
-
-.deltaStep:disabled {
-  opacity: 0.25;
-}
-
-.rippleArrow {
-  margin-left: 6px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--signal);
-}
-
-.gapPreviewTag {
-  margin-left: 8px;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--signal);
-}
-
-.dock {
-  position: sticky;
-  top: 20px;
-  display: flex;
-  flex-direction: column;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 20px;
-  min-width: 0;
+  margin-top: 20px;
+  align-items: start;
 }
 
 .dockPanel {
   border: 1px solid var(--rule);
-  border-top: 2px solid var(--ink);
   background: var(--surface);
   padding: 14px;
-}
-
-.dockPanelActive {
-  border-color: var(--signal);
-  background: var(--signal-soft);
+  min-width: 0;
 }
 
 .dockHead {
@@ -467,11 +123,32 @@
   padding: 6px 8px;
   border: 1px solid var(--rule);
   background: var(--paper);
-  cursor: grab;
+  scroll-margin-bottom: 96px;
 }
 
 .poolItem:hover {
   border-color: var(--ink-3);
+}
+
+.poolDragSurface {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  cursor: grab;
+  user-select: none;
+}
+
+.poolGrip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  color: var(--ink-3);
+  touch-action: none;
+  flex: none;
 }
 
 .poolInfo {
@@ -503,6 +180,22 @@
   flex: none;
 }
 
+.axisIconBtn {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  color: var(--ink-2);
+}
+
+.axisIconBtn:hover:not(:disabled) {
+  border-color: var(--rule);
+  background: var(--hover);
+  color: var(--ink);
+}
+
 .emptyPool {
   padding: 8px 0;
   font-size: 12px;
@@ -516,17 +209,28 @@
 }
 
 .previewRow {
+  width: 100%;
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto auto;
+  grid-template-columns: 32px minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 8px;
-  padding: 7px 0;
+  padding: 7px 6px;
   border-bottom: 1px solid var(--rule);
   font-size: 12px;
+  text-align: left;
 }
 
 .previewRow:last-child {
   border-bottom: 0;
+}
+
+.previewRowInteractive {
+  cursor: pointer;
+}
+
+.previewRowInteractive:hover,
+.previewRowActive {
+  background: var(--hover);
 }
 
 .previewRank {
@@ -553,7 +257,29 @@
   font-size: 10px;
   font-variant-numeric: tabular-nums;
   text-align: right;
-  min-width: 54px;
+  min-width: 56px;
+}
+
+.rankUp {
+  color: #174f5b;
+}
+
+.rankDown {
+  color: var(--signal);
+}
+
+.poolDragGhost {
+  position: fixed;
+  z-index: 60;
+  transform: translate(-50%, -120%);
+  padding: 4px 10px;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  pointer-events: none;
+  white-space: nowrap;
 }
 
 .editBar {
@@ -602,44 +328,12 @@
 }
 
 @media (max-width: 960px) {
-  .workspace {
+  .lowerGrid {
     grid-template-columns: 1fr;
   }
 
-  .spine {
-    border-left: 0;
-    padding-left: 0;
-  }
-
-  .dock {
-    position: static;
-  }
-}
-
-@media (max-width: 600px) {
-  .nodeRow {
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .scoreInput {
-    width: 64px;
-    font-size: 18px;
-  }
-
-  .deltaStep {
-    opacity: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .nodeRow,
-  .edgeZone,
-  .emptyCanvas,
-  .gapSegment,
-  .deltaStep,
-  .nodeActions,
-  .scoreInput {
-    transition: none;
+  .axisIconBtn {
+    min-width: 44px;
+    min-height: 44px;
   }
 }

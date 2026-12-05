@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"llmrank/internal/domain"
@@ -11,29 +13,28 @@ import (
 )
 
 type rankingSnapshot struct {
+	edition    store.Edition
 	result     domain.Result
 	dimensions []store.Dimension
 	skips      []store.Skip
 	updatedAt  *time.Time
 }
 
-// loadRanking computes the full board in memory for each request. That is fine
-// for a personal deployment; add caching or incremental updates if the number
-// of scores grows past the low thousands.
-func (s *Server) loadRanking(ctx context.Context) (rankingSnapshot, error) {
-	dims, err := s.store.ListDimensions(ctx, false)
+// loadRanking computes one edition's full board in memory for each request.
+func (s *Server) loadRanking(ctx context.Context, ed store.Edition) (rankingSnapshot, error) {
+	dims, err := s.store.ListDimensions(ctx, ed.ID, false)
 	if err != nil {
 		return rankingSnapshot{}, err
 	}
-	models, err := s.store.ListModels(ctx, false)
+	models, err := s.store.ListModelsForEdition(ctx, ed.ID)
 	if err != nil {
 		return rankingSnapshot{}, err
 	}
-	scores, err := s.store.AllScores(ctx)
+	scores, err := s.store.ScoresForEdition(ctx, ed.ID)
 	if err != nil {
 		return rankingSnapshot{}, err
 	}
-	skips, err := s.store.AllSkips(ctx)
+	skips, err := s.store.SkipsForEdition(ctx, ed.ID)
 	if err != nil {
 		return rankingSnapshot{}, err
 	}
@@ -43,14 +44,15 @@ func (s *Server) loadRanking(ctx context.Context) (rankingSnapshot, error) {
 		Scores:     toDomainScores(scores),
 		Skips:      toDomainSkips(skips),
 	})
-	updatedAt, err := s.store.MaxUpdatedAt(ctx)
+	updatedAt, err := s.store.MaxUpdatedAtForEdition(ctx, ed.ID)
 	if err != nil {
 		return rankingSnapshot{}, err
 	}
-	return rankingSnapshot{result: result, dimensions: dims, skips: skips, updatedAt: updatedAt}, nil
+	return rankingSnapshot{edition: ed, result: result, dimensions: dims, skips: skips, updatedAt: updatedAt}, nil
 }
 
 type rankingsResponse struct {
+	Edition     *editionResponse   `json:"edition"`
 	TotalWeight int                `json:"totalWeight"`
 	UpdatedAt   *string            `json:"updatedAt"`
 	Dimensions  []rankingDimension `json:"dimensions"`
@@ -86,15 +88,64 @@ type rankingModel struct {
 }
 
 func (s *Server) handleRankings(w http.ResponseWriter, r *http.Request) {
-	snapshot, err := s.loadRanking(r.Context())
-	if err != nil {
-		s.internalError(w, err)
+	admin := s.auth.Authenticated(r)
+	includeHidden := r.URL.Query().Get("includeHidden") == "1"
+	if includeHidden && !admin {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "请先登录")
 		return
 	}
 
-	includeHidden := r.URL.Query().Get("includeHidden") == "1"
-	if includeHidden && !s.auth.Authenticated(r) {
-		writeError(w, http.StatusUnauthorized, "unauthorized", "请先登录")
+	requestedEdition := strings.TrimSpace(r.URL.Query().Get("edition"))
+	dimensionIDRaw := strings.TrimSpace(r.URL.Query().Get("dimensionId"))
+
+	var ed *store.Edition
+	if requestedEdition == "" && dimensionIDRaw != "" {
+		if !admin {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "请先登录")
+			return
+		}
+		dimID, err := strconv.ParseInt(dimensionIDRaw, 10, 64)
+		if err != nil || dimID <= 0 {
+			writeError(w, http.StatusBadRequest, "malformed", "维度 ID 不正确")
+			return
+		}
+		resolved, err := s.store.EditionByDimensionID(r.Context(), dimID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "not_found", "维度不存在")
+				return
+			}
+			s.internalError(w, err)
+			return
+		}
+		ed = &resolved
+	} else {
+		var err error
+		ed, err = s.store.ResolveEdition(r.Context(), requestedEdition, admin)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "not_found", "期次不存在或未公开")
+				return
+			}
+			s.internalError(w, err)
+			return
+		}
+	}
+
+	if ed == nil {
+		writeJSON(w, http.StatusOK, rankingsResponse{
+			Edition:     nil,
+			TotalWeight: 0,
+			UpdatedAt:   nil,
+			Dimensions:  []rankingDimension{},
+			Models:      []rankingModel{},
+		})
+		return
+	}
+
+	snapshot, err := s.loadRanking(r.Context(), *ed)
+	if err != nil {
+		s.internalError(w, err)
 		return
 	}
 
@@ -158,7 +209,9 @@ func (s *Server) handleRankings(w http.ResponseWriter, r *http.Request) {
 		updatedAt = &value
 	}
 
+	edResp := toEditionResponse(snapshot.edition)
 	writeJSON(w, http.StatusOK, rankingsResponse{
+		Edition:     &edResp,
 		TotalWeight: snapshot.result.TotalWeight,
 		UpdatedAt:   updatedAt,
 		Dimensions:  dimensions,

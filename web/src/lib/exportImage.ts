@@ -187,7 +187,7 @@ export function renderExportCanvas(
 
   ctx.fillStyle = TOKENS.ink;
   ctx.font = `700 30px ${TOKENS.sans}`;
-  ctx.fillText("LLM Rank · 综合排行", PAD, 52);
+  ctx.fillText(`LLM Rank · ${rankings.edition?.name ?? "综合排行"}`, PAD, 52);
   ctx.fillStyle = TOKENS.ink3;
   ctx.font = `12px ${TOKENS.mono}`;
   const groupCount = layout.columns.filter((column) => column.kind === "group").length;
@@ -292,7 +292,7 @@ export async function downloadRankingsImage(rankings: Rankings, display: ExportD
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = `llm-rank-${now.toISOString().slice(0, 10)}.png`;
+  anchor.download = `llm-rank-${rankings.edition?.slug ?? "board"}-${now.toISOString().slice(0, 10)}.png`;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();

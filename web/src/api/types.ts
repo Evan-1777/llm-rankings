@@ -21,8 +21,48 @@ export interface Dimension {
   updatedAt: string;
 }
 
+export interface EditionInput {
+  name: string;
+  slug: string;
+  rankingNotes?: string;
+}
+
+export interface EditionPatch {
+  name?: string;
+  rankingNotes?: string;
+  published?: boolean;
+  isDefault?: boolean;
+}
+
+export interface EditionCopyInput {
+  name: string;
+  slug: string;
+  copyDimensions: boolean;
+  copyModels: boolean;
+  copyScores: boolean;
+  copyNotes: boolean;
+}
+
+export interface EditionModelEntry {
+  modelSlug: string;
+  name: string;
+  vendor: string;
+  joined: boolean;
+  hidden: boolean;
+  scoreCount: number;
+  scoredDimensions: number;
+}
+
+export interface EditionModelsSyncInput {
+  add?: string[];
+  remove?: string[];
+  hidden?: Record<string, boolean>;
+}
+
 export interface Bootstrap {
   authenticated: boolean;
+  editions: EditionSummary[];
+  defaultEditionSlug: string | null;
   dimensions: Dimension[];
   counts: Counts;
   totalWeight: number;
@@ -55,7 +95,25 @@ export interface RankingModel {
   skips: number[];
 }
 
+export interface Edition {
+  id: number;
+  slug: string;
+  name: string;
+  published: boolean;
+  isDefault: boolean;
+  position: number;
+  rankingNotes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EditionSummary extends Edition {
+  dimensionCount: number;
+  modelCount: number;
+}
+
 export interface Rankings {
+  edition: Edition | null;
   totalWeight: number;
   updatedAt: string | null;
   dimensions: RankingDimension[];
@@ -67,11 +125,11 @@ export interface ModelSummary {
   name: string;
   vendor: string;
   notes?: string;
-  hidden: boolean;
   commentary?: string;
   commentaryPublic?: boolean;
   commentaryAt?: string;
   archivedAt: string | null;
+  editionCount: number;
   /** Every stored score, including archived and zero-weight dimensions. */
   scoreCount: number;
   /** Scores on enabled dimensions with a positive weight. */
@@ -79,13 +137,12 @@ export interface ModelSummary {
   updatedAt: string;
 }
 
-/** Full model row returned by create/update/hide/archive; notes stay admin-only by route. */
+/** Full model row returned by create/update/archive; notes stay admin-only by route. */
 export interface ModelResponse {
   slug: string;
   name: string;
   vendor: string;
   notes: string;
-  hidden: boolean;
   archivedAt: string | null;
   commentary: string;
   commentaryPublic: boolean;
@@ -116,6 +173,8 @@ export interface ModelDetail {
   vendor: string;
   notes?: string;
   hidden: boolean;
+  edition: Edition | null;
+  editions: Edition[];
   commentary?: string;
   commentaryPublic?: boolean;
   commentaryAt?: string;
@@ -130,6 +189,7 @@ export interface ModelDetail {
 }
 
 export interface DimensionInput {
+  editionSlug: string;
   name: string;
   description: string;
   weight: number;
@@ -144,13 +204,13 @@ export interface ModelInput {
   slug: string;
   vendor: string;
   notes: string;
+  editionSlug?: string;
 }
 
 export interface ModelPatch {
   name?: string;
   vendor?: string;
   notes?: string;
-  hidden?: boolean;
   commentary?: string;
   commentaryPublic?: boolean;
   commentaryAt?: string;
@@ -160,8 +220,6 @@ export interface DisplaySettings {
   scorePercentageMode: boolean;
   scorePercentageMaxMode: boolean;
   maintenanceMode: boolean;
-  /** Saved Markdown notes shown below the rankings; empty when unset. */
-  rankingNotes: string;
 }
 
 export interface ScoreResponse {

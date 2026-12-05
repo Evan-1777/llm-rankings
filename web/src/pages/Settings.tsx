@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, useBlocker, useNavigate, useSearchParams, type Location } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError, api, errorMessage } from "../api/client";
-import type { Dimension, ModelSummary } from "../api/types";
+import type { Dimension, EditionSummary, ModelSummary } from "../api/types";
 import { Button, IconButton } from "../components/Button";
 import { useConfirm } from "../components/Confirm";
+import { CopyEditionDialog } from "../components/CopyEditionDialog";
 import { DimensionDialog } from "../components/DimensionDialog";
-import { TextAreaField } from "../components/Field";
+import { EditionDialog } from "../components/EditionDialog";
+import { EditionSwitcher } from "../components/EditionSwitcher";
 import { Icon } from "../components/Icons";
 import { ModelDialog } from "../components/ModelDialog";
 import { PageHeading } from "../components/PageHeading";
@@ -21,22 +23,22 @@ import { useSession } from "../session/SessionProvider";
 import styles from "./Settings.module.css";
 import { moveVisibleOrder } from "./dimensionOrder";
 
-type Tab = "dimensions" | "models" | "data" | "display";
+type Tab = "editions" | "dimensions" | "models" | "data" | "display";
 
 const tabLabels: Record<Tab, string> = {
+  editions: "期次",
   dimensions: "维度",
   models: "模型",
   data: "数据",
   display: "显示",
 };
 
-const tabOrder: Tab[] = ["dimensions", "models", "data", "display"];
+const tabOrder: Tab[] = ["editions", "dimensions", "models", "data", "display"];
 
 function formatBaseline(value: number): string {
   return Number.isFinite(value) ? String(value) : "—";
 }
 
-/** Fixed baselines show the configured value; automatic ones show the snapshot value. */
 function baselineMeta(dimension: Dimension): string {
   if (dimension.textMode) return "基准不适用";
   const configured = dimension.baselineMax != null ? `基准 ${formatBaseline(dimension.baselineMax)}（固定）` : "";
@@ -47,23 +49,45 @@ function baselineMeta(dimension: Dimension): string {
 }
 
 function resolveTab(raw: string | null): Tab {
-  return raw === "models" || raw === "data" || raw === "display" ? raw : "dimensions";
+  return raw === "dimensions" || raw === "models" || raw === "data" || raw === "display" ? raw : "editions";
 }
+
+type DragScope = "editions" | "dimensions";
 
 export function Settings() {
   useDocumentTitle("设置");
+  const [params, setParams] = useSearchParams();
+  const editionParam = params.get("edition")?.trim() || undefined;
+
   const [orderBusy, setOrderBusy] = useState(false);
   const orderLock = useRef(false);
   const pendingOrderReload = useRef(false);
-  const { data, loading, error, reload } = useAsyncData(async (signal) => {
-    const [dimensions, models] = await Promise.all([api.dimensions(true, signal), api.models(true, signal)]);
-    if (pendingOrderReload.current) {
-      pendingOrderReload.current = false;
-      orderLock.current = false;
-      setOrderBusy(false);
-    }
-    return { dimensions: dimensions.dimensions, models: models.models };
-  }, []);
+
+  const { data, loading, error, reload } = useAsyncData(
+    async (signal) => {
+      const [editionsRes, modelsRes] = await Promise.all([api.editions(signal), api.models(true, signal)]);
+      const editionList = editionsRes.editions;
+      const matched = editionParam ? editionList.find((e) => e.slug === editionParam) : undefined;
+      const targetSlug = matched?.slug ?? editionsRes.defaultEditionSlug ?? editionList[0]?.slug;
+      const dimsRes = targetSlug
+        ? await api.dimensions(true, signal, targetSlug)
+        : { edition: null, dimensions: [] as Dimension[] };
+      if (pendingOrderReload.current) {
+        pendingOrderReload.current = false;
+        orderLock.current = false;
+        setOrderBusy(false);
+      }
+      return {
+        editions: editionList,
+        defaultEditionSlug: editionsRes.defaultEditionSlug,
+        activeDimensionEditionSlug: targetSlug ?? null,
+        dimensions: dimsRes.dimensions,
+        models: modelsRes.models,
+      };
+    },
+    [editionParam],
+  );
+
   const session = useSession();
   const {
     dimensionScoreEmphasis,
@@ -74,8 +98,6 @@ export function Settings() {
     setScorePercentageMaxMode,
     maintenanceMode,
     setMaintenanceMode,
-    rankingNotes,
-    saveRankingNotes,
     readError,
     retrying,
     retryRead,
@@ -85,8 +107,11 @@ export function Settings() {
   const navigate = useNavigate();
   const toast = useToast();
   const confirm = useConfirm();
-  const [params, setParams] = useSearchParams();
+
   const [showArchived, setShowArchived] = useState(false);
+  const [editionOpen, setEditionOpen] = useState(false);
+  const [editionEdit, setEditionEdit] = useState<EditionSummary | null>(null);
+  const [copySource, setCopySource] = useState<EditionSummary | null>(null);
   const [dimensionOpen, setDimensionOpen] = useState(false);
   const [dimensionEdit, setDimensionEdit] = useState<Dimension | null>(null);
   const [modelOpen, setModelOpen] = useState(false);
@@ -97,30 +122,37 @@ export function Settings() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [newGroupFor, setNewGroupFor] = useState<number | null>(null);
   const [newGroupName, setNewGroupName] = useState("");
-  const [notesDraft, setNotesDraft] = useState("");
-  const [notesReady, setNotesReady] = useState(false);
-  const [notesSaving, setNotesSaving] = useState(false);
-  const [notesError, setNotesError] = useState("");
-  const promptOpen = useRef(false);
-  const [drag, setDrag] = useState<{ id: number; over: number | null } | null>(null);
-  const dragRef = useRef<{ pointerId: number; id: number; from: number; over: number | null; y: number; raf: number | null } | null>(null);
+
+  const [drag, setDrag] = useState<{ scope: DragScope; id: number; over: number | null } | null>(null);
+  const dragRef = useRef<{
+    scope: DragScope;
+    pointerId: number;
+    id: number;
+    from: number;
+    over: number | null;
+    y: number;
+    raf: number | null;
+  } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const handlesRef = useRef(new Map<number, HTMLButtonElement>());
+  const handlesRef = useRef(new Map<string, HTMLButtonElement>());
   const tabRefs = useRef(new Map<Tab, HTMLButtonElement>());
-  const pendingFocus = useRef<number | null>(null);
+  const pendingFocus = useRef<string | null>(null);
 
   const tab = resolveTab(params.get("tab"));
+  const editions = data?.editions ?? [];
+  const activeDimEditionSlug = data?.activeDimensionEditionSlug ?? null;
   const dimensions = data?.dimensions ?? [];
   const models = data?.models ?? [];
   const activeModels = models.filter((model) => !model.archivedAt);
   const archivedModels = models.filter((model) => model.archivedAt);
   const activeDimensions = dimensions.filter((dimension) => !dimension.archivedAt);
   const archivedDimensions = dimensions.filter((dimension) => dimension.archivedAt);
-  const scoreableDimensions = activeDimensions.filter((dimension) => dimension.weight > 0);
   const visibleDimensions = showArchived ? dimensions : activeDimensions;
   const totalScores = models.reduce((sum, model) => sum + model.scoreCount, 0);
+  const totalEditionDimensions = editions.reduce((sum, item) => sum + item.dimensionCount, 0);
   const totalWeight = activeDimensions.reduce((sum, dimension) => sum + dimension.weight, 0);
   const visibleKey = visibleDimensions.map((dimension) => dimension.id).join(",");
+
   const groupNames = useMemo(() => {
     const names: string[] = [];
     for (const dimension of dimensions) {
@@ -129,7 +161,7 @@ export function Settings() {
     }
     return names;
   }, [dimensions]);
-  // Board colours follow the active dimensions, so the swatch here matches the column.
+
   const groupColors = useMemo(() => {
     const map = new Map<string, string>();
     for (const group of boardColumns(dimensions.filter((dimension) => !dimension.archivedAt)).groups) {
@@ -140,8 +172,15 @@ export function Settings() {
 
   const setTab = (next: Tab) => {
     const nextParams = new URLSearchParams(params);
-    if (next === "dimensions") nextParams.delete("tab");
+    if (next === "editions") nextParams.delete("tab");
     else nextParams.set("tab", next);
+    setParams(nextParams);
+  };
+
+  const selectDimEdition = (slug: string) => {
+    setSelected(new Set());
+    const nextParams = new URLSearchParams(params);
+    nextParams.set("edition", slug);
     setParams(nextParams);
   };
 
@@ -177,12 +216,13 @@ export function Settings() {
     setDrag(null);
   };
 
-  const targetIndexAt = (y: number): number | null => {
+  const targetIndexAt = (y: number, scope: DragScope): number | null => {
     const list = listRef.current;
     if (!list) return null;
     const bounds = list.getBoundingClientRect();
     if (y < bounds.top || y > bounds.bottom) return null;
-    const rows = Array.from(list.querySelectorAll<HTMLElement>("[data-dim-row]"));
+    const selector = scope === "editions" ? "[data-edition-row]" : "[data-dim-row]";
+    const rows = Array.from(list.querySelectorAll<HTMLElement>(selector));
     if (rows.length === 0) return null;
     for (let index = 0; index < rows.length; index += 1) {
       const rect = rows[index].getBoundingClientRect();
@@ -194,10 +234,10 @@ export function Settings() {
   const updateTarget = () => {
     const current = dragRef.current;
     if (!current) return;
-    const over = targetIndexAt(current.y);
+    const over = targetIndexAt(current.y, current.scope);
     if (over === current.over) return;
     current.over = over;
-    setDrag({ id: current.id, over });
+    setDrag({ scope: current.scope, id: current.id, over });
   };
 
   const autoScroll = () => {
@@ -225,20 +265,26 @@ export function Settings() {
     current.raf = requestAnimationFrame(step);
   };
 
-  const saveOrder = async (ids: number[], focusId?: number) => {
+  const saveOrder = async (scope: DragScope, ids: number[], focusId?: number) => {
     if (orderLock.current) return;
+    if (scope === "dimensions" && !activeDimEditionSlug) return;
     orderLock.current = true;
     setOrderBusy(true);
     try {
-      await api.reorderDimensions(ids);
-      toast("维度顺序已保存");
-      if (focusId != null) pendingFocus.current = focusId;
+      if (scope === "editions") {
+        await api.reorderEditions(ids);
+        toast("期次顺序已保存");
+      } else {
+        await api.reorderDimensions(activeDimEditionSlug!, ids);
+        toast("维度顺序已保存");
+      }
+      if (focusId != null) pendingFocus.current = `${scope}:${focusId}`;
       pendingOrderReload.current = true;
       reload();
       void session.refresh();
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 409) {
-        toast("维度列表已变化，已重新加载", "error");
+        toast("列表已变化，已重新加载", "error");
         pendingOrderReload.current = true;
         reload();
         return;
@@ -249,13 +295,13 @@ export function Settings() {
     }
   };
 
-  const beginDrag = (event: React.PointerEvent<HTMLButtonElement>, dimension: Dimension, index: number) => {
+  const beginDrag = (scope: DragScope, event: React.PointerEvent<HTMLButtonElement>, id: number, index: number) => {
     if (orderBusy || event.button !== 0) return;
     event.preventDefault();
     event.currentTarget.focus();
     event.currentTarget.setPointerCapture(event.pointerId);
-    dragRef.current = { pointerId: event.pointerId, id: dimension.id, from: index, over: index, y: event.clientY, raf: null };
-    setDrag({ id: dimension.id, over: index });
+    dragRef.current = { scope, pointerId: event.pointerId, id, from: index, over: index, y: event.clientY, raf: null };
+    setDrag({ scope, id, over: index });
     autoScroll();
   };
 
@@ -270,15 +316,21 @@ export function Settings() {
   const finishDrag = (event: React.PointerEvent<HTMLButtonElement>) => {
     const current = dragRef.current;
     if (!current || current.pointerId !== event.pointerId) return;
-    const { from, over } = current;
+    const { scope, from, over } = current;
     endDrag();
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
     if (over == null || over === from) return;
-    const order = moveVisibleOrder(dimensions.map((item) => item.id), visibleDimensions.map((item) => item.id), from, over);
-    if (order) void saveOrder(order);
+    if (scope === "editions") {
+      const ids = editions.map((item) => item.id);
+      const order = moveVisibleOrder(ids, ids, from, over);
+      if (order) void saveOrder("editions", order);
+    } else {
+      const order = moveVisibleOrder(dimensions.map((item) => item.id), visibleDimensions.map((item) => item.id), from, over);
+      if (order) void saveOrder("dimensions", order);
+    }
   };
 
-  const handleOrderKey = (event: React.KeyboardEvent<HTMLButtonElement>, dimension: Dimension, index: number) => {
+  const handleOrderKey = (scope: DragScope, event: React.KeyboardEvent<HTMLButtonElement>, id: number, index: number) => {
     if (event.key === "Escape" && dragRef.current) {
       event.preventDefault();
       endDrag();
@@ -287,22 +339,29 @@ export function Settings() {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     event.preventDefault();
     if (orderBusy) return;
+    const total = scope === "editions" ? editions.length : visibleDimensions.length;
     const to = event.key === "ArrowUp" ? index - 1 : index + 1;
-    if (to < 0 || to >= visibleDimensions.length) return;
-    const order = moveVisibleOrder(dimensions.map((item) => item.id), visibleDimensions.map((item) => item.id), index, to);
-    if (order) void saveOrder(order, dimension.id);
+    if (to < 0 || to >= total) return;
+    if (scope === "editions") {
+      const ids = editions.map((item) => item.id);
+      const order = moveVisibleOrder(ids, ids, index, to);
+      if (order) void saveOrder("editions", order, id);
+    } else {
+      const order = moveVisibleOrder(dimensions.map((item) => item.id), visibleDimensions.map((item) => item.id), index, to);
+      if (order) void saveOrder("dimensions", order, id);
+    }
   };
 
   useEffect(() => {
     if (dragRef.current) endDrag();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleKey, showArchived]);
+  }, [visibleKey, showArchived, tab]);
 
   useEffect(() => {
     if (!data) return;
-    const id = pendingFocus.current;
-    if (id == null) return;
-    handlesRef.current.get(id)?.focus();
+    const key = pendingFocus.current;
+    if (!key) return;
+    handlesRef.current.get(key)?.focus();
     pendingFocus.current = null;
   }, [data]);
 
@@ -315,48 +374,6 @@ export function Settings() {
     [],
   );
 
-  const notesDirty = notesReady && notesDraft !== rankingNotes;
-  // An in-flight save clears notesDirty optimistically; keep guarding until it settles.
-  const notesPending = notesDirty || notesSaving;
-  const blocker = useBlocker(
-    useCallback(
-      ({ currentLocation, nextLocation }: { currentLocation: Location; nextLocation: Location }) =>
-        notesPending && currentLocation.pathname !== nextLocation.pathname,
-      [notesPending],
-    ),
-  );
-
-  useEffect(() => {
-    if (displayLoading || readError || notesReady) return;
-    setNotesDraft(rankingNotes);
-    setNotesReady(true);
-  }, [displayLoading, notesReady, rankingNotes, readError]);
-
-  useEffect(() => {
-    if (blocker.state !== "blocked" || promptOpen.current) return;
-    promptOpen.current = true;
-    void confirm({
-      title: "离开设置？",
-      body: "排行榜备注尚未保存，离开后修改将丢失。",
-      confirmLabel: "放弃并离开",
-      danger: true,
-    }).then((confirmed) => {
-      promptOpen.current = false;
-      if (confirmed) blocker.proceed();
-      else blocker.reset();
-    });
-  }, [blocker, confirm]);
-
-  useEffect(() => {
-    if (!notesPending) return;
-    const handler = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", handler);
-    return () => window.removeEventListener("beforeunload", handler);
-  }, [notesPending]);
-
   const toggleSelected = (id: number) => {
     setSelected((current) => {
       const next = new Set(current);
@@ -366,10 +383,6 @@ export function Settings() {
     });
   };
 
-  /**
-   * Grouping reuses the single-dimension PATCH: the selected ids are submitted
-   * one by one so a partial failure only leaves the remaining ids to retry.
-   */
   const assignGroup = async (ids: number[], name: string) => {
     if (ids.length === 0 || bulkBusy) return;
     const groupName = name.trim() === "" ? null : name.trim();
@@ -390,6 +403,49 @@ export function Settings() {
     if (failed === 0) toast(groupName == null ? "已移出分组" : `已分配到「${groupName}」`);
     else toast(`已提交 ${submitted}/${ids.length}，失败项可重试`, "error");
     refreshAll();
+  };
+
+  const toggleEditionPublished = async (edition: EditionSummary) => {
+    try {
+      await api.updateEdition(edition.slug, { published: !edition.published });
+      toast(edition.published ? "已撤回为草稿" : "期次已公开");
+      refreshAll();
+    } catch (caught) {
+      toast(errorMessage(caught), "error");
+    }
+  };
+
+  const toggleEditionDefault = async (edition: EditionSummary) => {
+    if (!edition.published) return;
+    try {
+      await api.updateEdition(edition.slug, { isDefault: !edition.isDefault });
+      toast(edition.isDefault ? "已取消默认标记" : `已将「${edition.name}」设为默认公开期`);
+      refreshAll();
+    } catch (caught) {
+      toast(errorMessage(caught), "error");
+    }
+  };
+
+  const deleteEdition = async (edition: EditionSummary) => {
+    const confirmed = await confirm({
+      title: `永久删除期次「${edition.name}」？`,
+      body: `将永久清除该期的 ${edition.dimensionCount} 个维度与全部评分/跳过/文字记录，不会删除全局模型库中的模型。`,
+      confirmLabel: "永久删除",
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      await api.deleteEdition(edition.slug);
+      toast("期次已删除");
+      if (editionParam === edition.slug) {
+        const nextParams = new URLSearchParams(params);
+        nextParams.delete("edition");
+        setParams(nextParams);
+      }
+      refreshAll();
+    } catch (caught) {
+      toast(errorMessage(caught), "error");
+    }
   };
 
   const openNewDimension = () => {
@@ -442,7 +498,7 @@ export function Settings() {
   const deleteModel = async (model: ModelSummary) => {
     const confirmed = await confirm({
       title: `删除模型「${model.name}」？`,
-      body: "该模型及其全部评分与文字记录会被永久删除，无法恢复。",
+      body: "该模型及其在全部期次中的评分与文字记录会被永久删除，无法恢复。",
       confirmLabel: "永久删除",
       danger: true,
     });
@@ -456,16 +512,6 @@ export function Settings() {
     }
   };
 
-  const toggleModelHidden = async (model: ModelSummary) => {
-    try {
-      await api.setModelHidden(model.slug, !model.hidden);
-      toast(model.hidden ? "模型已显示" : "模型已隐藏");
-      refreshAll();
-    } catch (caught) {
-      toast(errorMessage(caught), "error");
-    }
-  };
-
   const archiveModel = async (model: ModelSummary) => {
     try {
       await api.setModelArchived(model.slug, !model.archivedAt);
@@ -473,23 +519,6 @@ export function Settings() {
       refreshAll();
     } catch (caught) {
       toast(errorMessage(caught), "error");
-    }
-  };
-
-  const saveNotes = async () => {
-    if (!notesDirty || displayLoading || displaySaving || readError) return;
-    setNotesError("");
-    setNotesSaving(true);
-    try {
-      const result = await saveRankingNotes(notesDraft);
-      if (result.ok) {
-        toast("已保存");
-        return;
-      }
-      const fieldError = result.fields?.rankingNotes;
-      if (fieldError) setNotesError(fieldError);
-    } finally {
-      setNotesSaving(false);
     }
   };
 
@@ -527,215 +556,384 @@ export function Settings() {
     panel = <PageLoading label="正在加载设置" />;
   } else if (error) {
     panel = <ErrorState error={error} onRetry={reload} />;
+  } else if (tab === "editions") {
+    panel = (
+      <section role="tabpanel" id="panel-editions" aria-labelledby="tab-editions" className={styles.panel}>
+        <div className={styles.panelHead}>
+          <div className={styles.panelIntro}>
+            <p className={ui.sectionLabel}>期次</p>
+            <span className={ui.sectionMeta}>
+              {editions.filter((e) => e.published).length} 公开 / {editions.filter((e) => !e.published).length} 草稿
+            </span>
+          </div>
+          <Button
+            variant="primary"
+            onClick={() => {
+              setEditionEdit(null);
+              setEditionOpen(true);
+            }}
+          >
+            <Icon name="plus" size={14} />
+            新建期次
+          </Button>
+        </div>
+
+        {editions.length === 0 ? (
+          <EmptyState title="尚未创建期次" text="新建首个期次，或直接复制已有期次快速开新期。">
+            <Button
+              variant="primary"
+              onClick={() => {
+                setEditionEdit(null);
+                setEditionOpen(true);
+              }}
+            >
+              新建第一个期次
+            </Button>
+          </EmptyState>
+        ) : (
+          <div className={styles.list} ref={listRef}>
+            <div className={`${styles.listHead} ${styles.editionCols}`}>
+              <span>#</span>
+              <span>期次</span>
+              <span>slug</span>
+              <span>规模</span>
+              <span>状态</span>
+              <span className={styles.actionsHead}>操作</span>
+            </div>
+            {editions.map((edition, index) => {
+              const isAutoDefault = !edition.isDefault && edition.slug === data?.defaultEditionSlug && edition.published;
+              return (
+                <div
+                  key={edition.id}
+                  data-edition-row
+                  className={`${styles.editionRow} ${drag?.scope === "editions" && drag.id === edition.id ? styles.dragSource : ""} ${
+                    drag?.scope === "editions" && drag.id !== edition.id && drag.over === index ? styles.dropTarget : ""
+                  }`}
+                >
+                  <button
+                    type="button"
+                    className={styles.handle}
+                    ref={(node) => {
+                      if (node) handlesRef.current.set(`editions:${edition.id}`, node);
+                      else handlesRef.current.delete(`editions:${edition.id}`);
+                    }}
+                    aria-label={`调整期次顺序：${edition.name}，使用上下方向键移动`}
+                    aria-keyshortcuts="ArrowUp ArrowDown"
+                    disabled={orderBusy}
+                    onPointerDown={(event) => beginDrag("editions", event, edition.id, index)}
+                    onPointerMove={moveDrag}
+                    onPointerUp={finishDrag}
+                    onPointerCancel={endDrag}
+                    onLostPointerCapture={endDrag}
+                    onKeyDown={(event) => handleOrderKey("editions", event, edition.id, index)}
+                  >
+                    <Icon name="grip" size={14} />
+                    <span className={styles.handleIndex}>{String(index + 1).padStart(2, "0")}</span>
+                  </button>
+                  <div className={styles.nameBlock}>
+                    <span className={styles.itemName}>{edition.name}</span>
+                    {edition.rankingNotes.trim() ? <span className={styles.itemMeta}>含榜单备注</span> : null}
+                  </div>
+                  <span className={styles.slug}>{edition.slug}</span>
+                  <span className={styles.scoreCount}>
+                    {edition.dimensionCount} 维 / {edition.modelCount} 模
+                  </span>
+                  <span className={styles.status}>
+                    {edition.published ? (
+                      <span className={styles.statusLive}>公开</span>
+                    ) : (
+                      <span className={`${styles.statusTag} ${styles.statusIdle}`}>草稿</span>
+                    )}
+                    {edition.isDefault ? (
+                      <span className={`${styles.statusTag}`} style={{ marginLeft: 6 }}>
+                        默认
+                      </span>
+                    ) : isAutoDefault ? (
+                      <span className={`${styles.statusTag} ${styles.statusIdle}`} style={{ marginLeft: 6 }}>
+                        自动默认
+                      </span>
+                    ) : null}
+                  </span>
+                  <div className={styles.rowActions}>
+                    <button
+                      type="button"
+                      className={`${styles.editionActionText} ${edition.published ? styles.editionActionActive : ""}`}
+                      onClick={() => void toggleEditionPublished(edition)}
+                    >
+                      {edition.published ? "撤回草稿" : "公开"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!edition.published}
+                      className={`${styles.editionActionText} ${edition.isDefault ? styles.editionActionActive : ""}`}
+                      onClick={() => void toggleEditionDefault(edition)}
+                    >
+                      {edition.isDefault ? "取消默认" : "设为默认"}
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.editionActionText}
+                      onClick={() => setCopySource(edition)}
+                    >
+                      复制
+                    </button>
+                    <IconButton
+                      label={`编辑期次：${edition.name}`}
+                      onClick={() => {
+                        setEditionEdit(edition);
+                        setEditionOpen(true);
+                      }}
+                    >
+                      <Icon name="edit" />
+                    </IconButton>
+                    <IconButton
+                      label={`删除期次：${edition.name}`}
+                      danger
+                      onClick={() => void deleteEdition(edition)}
+                    >
+                      <Icon name="trash" />
+                    </IconButton>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    );
   } else if (tab === "dimensions") {
     panel = (
       <section role="tabpanel" id="panel-dimensions" aria-labelledby="tab-dimensions" className={styles.panel}>
         <div className={styles.panelHead}>
           <div className={styles.panelIntro}>
-            <p className={ui.sectionLabel}>维度</p>
-            <span className={ui.sectionMeta}>
-              {activeDimensions.length} 启用 / {archivedDimensions.length} 归档
-            </span>
-            <label className={ui.checkboxRow}>
-              <input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} />
-              显示已归档
-            </label>
+            <p className={ui.sectionLabel}>按期维度</p>
+            <EditionSwitcher
+              editions={editions}
+              value={activeDimEditionSlug}
+              onChange={selectDimEdition}
+              showStatusTags
+            />
+            {activeDimEditionSlug ? (
+              <>
+                <span className={ui.sectionMeta}>
+                  {activeDimensions.length} 启用 / {archivedDimensions.length} 归档
+                </span>
+                <label className={ui.checkboxRow}>
+                  <input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} />
+                  显示已归档
+                </label>
+              </>
+            ) : null}
           </div>
-          <Button variant="primary" onClick={openNewDimension}>
-            <Icon name="plus" size={14} />
-            新增维度
-          </Button>
+          {activeDimEditionSlug ? (
+            <Button variant="primary" onClick={openNewDimension}>
+              <Icon name="plus" size={14} />
+              新增维度
+            </Button>
+          ) : null}
         </div>
 
-        {selected.size > 0 ? (
-          <div className={styles.bulkBar}>
-            <span className={styles.bulkNames}>
-              已选择 {selected.size} 个维度：
-              {dimensions
-                .filter((dimension) => selected.has(dimension.id))
-                .map((dimension) => dimension.name)
-                .join("、")}
-            </span>
-            <div className={styles.bulkActions}>
-              <input
-                className={styles.bulkInput}
-                value={bulkName}
-                maxLength={20}
-                list="dimension-groups"
-                placeholder="组名"
-                aria-label="批量组名"
-                onChange={(event) => setBulkName(event.target.value)}
-              />
-              <Button compact onClick={() => void assignGroup([...selected], bulkName)} disabled={bulkBusy || bulkName.trim() === ""}>
-                分配到组
-              </Button>
-              <Button compact onClick={() => void assignGroup([...selected], "")} disabled={bulkBusy}>
-                移出分组
-              </Button>
-              <Button compact onClick={() => setSelected(new Set())} disabled={bulkBusy}>
-                清除选择
-              </Button>
-            </div>
-          </div>
-        ) : null}
-        <datalist id="dimension-groups">
-          {groupNames.map((group) => (
-            <option key={group} value={group} />
-          ))}
-        </datalist>
-
-        {visibleDimensions.length === 0 ? (
-          <EmptyState title={archivedDimensions.length > 0 ? "没有启用的维度" : "尚未创建维度"} text="维度决定排行与评分弹窗中的评分项。">
-            <Button variant="primary" onClick={openNewDimension}>
-              创建第一个维度
+        {!activeDimEditionSlug ? (
+          <EmptyState title="尚未创建期次" text="维度按期次隔离管理，请先在「期次」分区创建期次。">
+            <Button variant="primary" onClick={() => setTab("editions")}>
+              前往期次管理
             </Button>
           </EmptyState>
         ) : (
-          <div className={styles.list} ref={listRef}>
-            <div className={`${styles.listHead} ${styles.dimCols}`}>
-              <span />
-              <span>#</span>
-              <span>维度</span>
-              <span>权重</span>
-              <span>状态</span>
-              <span>维度组</span>
-              <span className={styles.actionsHead}>操作</span>
-            </div>
-            {visibleDimensions.map((dimension, index) => (
-              <div
-                className={`${styles.dimRow} ${dimension.archivedAt ? styles.archived : ""} ${drag?.id === dimension.id ? styles.dragSource : ""} ${
-                  drag && drag.id !== dimension.id && drag.over === index ? styles.dropTarget : ""
-                }`}
-                data-dim-row
-                key={dimension.id}
-              >
-                <span className={styles.pickCell}>
+          <>
+            {selected.size > 0 ? (
+              <div className={styles.bulkBar}>
+                <span className={styles.bulkNames}>
+                  已选择 {selected.size} 个维度：
+                  {dimensions
+                    .filter((dimension) => selected.has(dimension.id))
+                    .map((dimension) => dimension.name)
+                    .join("、")}
+                </span>
+                <div className={styles.bulkActions}>
                   <input
-                    type="checkbox"
-                    checked={selected.has(dimension.id)}
-                    onChange={() => toggleSelected(dimension.id)}
-                    aria-label={`选择 ${dimension.name}`}
+                    className={styles.bulkInput}
+                    value={bulkName}
+                    maxLength={20}
+                    list="dimension-groups"
+                    placeholder="组名"
+                    aria-label="批量组名"
+                    onChange={(event) => setBulkName(event.target.value)}
                   />
-                </span>
-                <button
-                  type="button"
-                  className={styles.handle}
-                  ref={(node) => {
-                    if (node) handlesRef.current.set(dimension.id, node);
-                    else handlesRef.current.delete(dimension.id);
-                  }}
-                  aria-label={`调整维度顺序：${dimension.name}，使用上下方向键移动`}
-                  aria-keyshortcuts="ArrowUp ArrowDown"
-                  disabled={orderBusy}
-                  onPointerDown={(event) => beginDrag(event, dimension, index)}
-                  onPointerMove={moveDrag}
-                  onPointerUp={finishDrag}
-                  onPointerCancel={endDrag}
-                  onLostPointerCapture={endDrag}
-                  onKeyDown={(event) => handleOrderKey(event, dimension, index)}
-                >
-                  <Icon name="grip" size={14} />
-                  <span className={styles.handleIndex}>{String(index + 1).padStart(2, "0")}</span>
-                </button>
-                <div className={styles.nameBlock}>
-                  <span className={styles.itemName}>{dimension.name}</span>
-                  {dimension.description ? <span className={styles.itemMeta}>{dimension.description}</span> : null}
-                  <span className={styles.itemMeta}>{baselineMeta(dimension)}</span>
-                </div>
-                <span className={styles.weight}>{dimension.weight}</span>
-                <span className={styles.status}>
-                  {dimension.archivedAt ? (
-                    <span className={ui.tag}>已归档</span>
-                  ) : dimension.textMode ? (
-                    <span className={`${styles.statusTag} ${styles.statusIdle}`}>文字</span>
-                  ) : dimension.weight === 0 ? (
-                    <span className={`${styles.statusTag} ${styles.statusIdle}`}>不纳入</span>
-                  ) : (
-                    <span className={styles.statusLive}>参与排行</span>
-                  )}
-                </span>
-                <span className={styles.groupCell}>
-                  {!dimension.archivedAt && dimension.weight > 0 && !dimension.textMode ? (
-                    newGroupFor === dimension.id ? (
-                      <input
-                        type="text"
-                        className={styles.groupInput}
-                        value={newGroupName}
-                        maxLength={20}
-                        autoFocus
-                        placeholder="组名"
-                        aria-label={`${dimension.name} 新组名`}
-                        onChange={(event) => setNewGroupName(event.target.value)}
-                        onBlur={(event) => {
-                          const name = event.currentTarget.value.trim();
-                          if (name !== "") void assignGroup([dimension.id], name);
-                          setNewGroupFor(null);
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter") {
-                            event.preventDefault();
-                            event.currentTarget.blur();
-                          } else if (event.key === "Escape") {
-                            event.preventDefault();
-                            event.currentTarget.value = "";
-                            setNewGroupFor(null);
-                          }
-                        }}
-                      />
-                    ) : (
-                      <>
-                        <span
-                          className={styles.groupSwatch}
-                          style={{ background: groupColors.get(dimension.groupName) ?? "transparent" }}
-                          aria-hidden="true"
-                        />
-                        <select
-                          className={ui.select}
-                          value={dimension.groupName}
-                          disabled={bulkBusy}
-                          aria-label={`${dimension.name} 维度组`}
-                          onChange={(event) => {
-                            if (event.target.value === "__new") {
-                              setNewGroupName("");
-                              setNewGroupFor(dimension.id);
-                              return;
-                            }
-                            void assignGroup([dimension.id], event.target.value);
-                          }}
-                        >
-                          <option value="">不分组</option>
-                          {groupNames.map((group) => (
-                            <option key={group} value={group}>
-                              {group}
-                            </option>
-                          ))}
-                          <option value="__new">+ 新建组名…</option>
-                        </select>
-                      </>
-                    )
-                  ) : (
-                    <span className={styles.groupNone}>—</span>
-                  )}
-                </span>
-                <div className={styles.rowActions}>
-                  {!dimension.archivedAt ? (
-                    <IconButton label={`编辑维度：${dimension.name}`} onClick={() => openDimension(dimension)}>
-                      <Icon name="edit" />
-                    </IconButton>
-                  ) : null}
-                  <IconButton
-                    label={dimension.archivedAt ? `恢复维度：${dimension.name}` : `归档维度：${dimension.name}`}
-                    onClick={() => void archiveDimension(dimension)}
-                  >
-                    <Icon name={dimension.archivedAt ? "restore" : "archive"} />
-                  </IconButton>
-                  <IconButton label={`删除维度：${dimension.name}`} danger onClick={() => void deleteDimension(dimension)}>
-                    <Icon name="trash" />
-                  </IconButton>
+                  <Button compact onClick={() => void assignGroup([...selected], bulkName)} disabled={bulkBusy || bulkName.trim() === ""}>
+                    分配到组
+                  </Button>
+                  <Button compact onClick={() => void assignGroup([...selected], "")} disabled={bulkBusy}>
+                    移出分组
+                  </Button>
+                  <Button compact onClick={() => setSelected(new Set())} disabled={bulkBusy}>
+                    清除选择
+                  </Button>
                 </div>
               </div>
-            ))}
-          </div>
+            ) : null}
+            <datalist id="dimension-groups">
+              {groupNames.map((group) => (
+                <option key={group} value={group} />
+              ))}
+            </datalist>
+
+            {visibleDimensions.length === 0 ? (
+              <EmptyState title={archivedDimensions.length > 0 ? "没有启用的维度" : "本期尚未创建维度"} text="维度决定该期排行与评分工作台中的评分项。">
+                <Button variant="primary" onClick={openNewDimension}>
+                  创建第一个维度
+                </Button>
+              </EmptyState>
+            ) : (
+              <div className={styles.list} ref={listRef}>
+                <div className={`${styles.listHead} ${styles.dimCols}`}>
+                  <span />
+                  <span>#</span>
+                  <span>维度</span>
+                  <span>权重</span>
+                  <span>状态</span>
+                  <span>维度组</span>
+                  <span className={styles.actionsHead}>操作</span>
+                </div>
+                {visibleDimensions.map((dimension, index) => (
+                  <div
+                    className={`${styles.dimRow} ${dimension.archivedAt ? styles.archived : ""} ${
+                      drag?.scope === "dimensions" && drag.id === dimension.id ? styles.dragSource : ""
+                    } ${
+                      drag?.scope === "dimensions" && drag.id !== dimension.id && drag.over === index ? styles.dropTarget : ""
+                    }`}
+                    data-dim-row
+                    key={dimension.id}
+                  >
+                    <span className={styles.pickCell}>
+                      <input
+                        type="checkbox"
+                        checked={selected.has(dimension.id)}
+                        onChange={() => toggleSelected(dimension.id)}
+                        aria-label={`选择 ${dimension.name}`}
+                      />
+                    </span>
+                    <button
+                      type="button"
+                      className={styles.handle}
+                      ref={(node) => {
+                        if (node) handlesRef.current.set(`dimensions:${dimension.id}`, node);
+                        else handlesRef.current.delete(`dimensions:${dimension.id}`);
+                      }}
+                      aria-label={`调整维度顺序：${dimension.name}，使用上下方向键移动`}
+                      aria-keyshortcuts="ArrowUp ArrowDown"
+                      disabled={orderBusy}
+                      onPointerDown={(event) => beginDrag("dimensions", event, dimension.id, index)}
+                      onPointerMove={moveDrag}
+                      onPointerUp={finishDrag}
+                      onPointerCancel={endDrag}
+                      onLostPointerCapture={endDrag}
+                      onKeyDown={(event) => handleOrderKey("dimensions", event, dimension.id, index)}
+                    >
+                      <Icon name="grip" size={14} />
+                      <span className={styles.handleIndex}>{String(index + 1).padStart(2, "0")}</span>
+                    </button>
+                    <div className={styles.nameBlock}>
+                      <span className={styles.itemName}>{dimension.name}</span>
+                      {dimension.description ? <span className={styles.itemMeta}>{dimension.description}</span> : null}
+                      <span className={styles.itemMeta}>{baselineMeta(dimension)}</span>
+                    </div>
+                    <span className={styles.weight}>{dimension.weight}</span>
+                    <span className={styles.status}>
+                      {dimension.archivedAt ? (
+                        <span className={ui.tag}>已归档</span>
+                      ) : dimension.textMode ? (
+                        <span className={`${styles.statusTag} ${styles.statusIdle}`}>文字</span>
+                      ) : dimension.weight === 0 ? (
+                        <span className={`${styles.statusTag} ${styles.statusIdle}`}>不纳入</span>
+                      ) : (
+                        <span className={styles.statusLive}>参与排行</span>
+                      )}
+                    </span>
+                    <span className={styles.groupCell}>
+                      {!dimension.archivedAt && dimension.weight > 0 && !dimension.textMode ? (
+                        newGroupFor === dimension.id ? (
+                          <input
+                            type="text"
+                            className={styles.groupInput}
+                            value={newGroupName}
+                            maxLength={20}
+                            autoFocus
+                            placeholder="组名"
+                            aria-label={`${dimension.name} 新组名`}
+                            onChange={(event) => setNewGroupName(event.target.value)}
+                            onBlur={(event) => {
+                              const name = event.currentTarget.value.trim();
+                              if (name !== "") void assignGroup([dimension.id], name);
+                              setNewGroupFor(null);
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter") {
+                                event.preventDefault();
+                                event.currentTarget.blur();
+                              } else if (event.key === "Escape") {
+                                event.preventDefault();
+                                event.currentTarget.value = "";
+                                setNewGroupFor(null);
+                              }
+                            }}
+                          />
+                        ) : (
+                          <>
+                            <span
+                              className={styles.groupSwatch}
+                              style={{ background: groupColors.get(dimension.groupName) ?? "transparent" }}
+                              aria-hidden="true"
+                            />
+                            <select
+                              className={ui.select}
+                              value={dimension.groupName}
+                              disabled={bulkBusy}
+                              aria-label={`${dimension.name} 维度组`}
+                              onChange={(event) => {
+                                if (event.target.value === "__new") {
+                                  setNewGroupName("");
+                                  setNewGroupFor(dimension.id);
+                                  return;
+                                }
+                                void assignGroup([dimension.id], event.target.value);
+                              }}
+                            >
+                              <option value="">不分组</option>
+                              {groupNames.map((group) => (
+                                <option key={group} value={group}>
+                                  {group}
+                                </option>
+                              ))}
+                              <option value="__new">+ 新建组名…</option>
+                            </select>
+                          </>
+                        )
+                      ) : (
+                        <span className={styles.groupNone}>—</span>
+                      )}
+                    </span>
+                    <div className={styles.rowActions}>
+                      {!dimension.archivedAt ? (
+                        <IconButton label={`编辑维度：${dimension.name}`} onClick={() => openDimension(dimension)}>
+                          <Icon name="edit" />
+                        </IconButton>
+                      ) : null}
+                      <IconButton
+                        label={dimension.archivedAt ? `恢复维度：${dimension.name}` : `归档维度：${dimension.name}`}
+                        onClick={() => void archiveDimension(dimension)}
+                      >
+                        <Icon name={dimension.archivedAt ? "restore" : "archive"} />
+                      </IconButton>
+                      <IconButton label={`删除维度：${dimension.name}`} danger onClick={() => void deleteDimension(dimension)}>
+                        <Icon name="trash" />
+                      </IconButton>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </section>
     );
@@ -744,9 +942,9 @@ export function Settings() {
       <section role="tabpanel" id="panel-models" aria-labelledby="tab-models" className={styles.panel}>
         <div className={styles.panelHead}>
           <div className={styles.panelIntro}>
-            <p className={ui.sectionLabel}>模型</p>
+            <p className={ui.sectionLabel}>全局模型库</p>
             <span className={ui.sectionMeta}>
-              {activeModels.length} 启用 / {archivedModels.length} 归档
+              {activeModels.length} 启用 / {archivedModels.length} 归档 · 隐藏与参评名单在工作台「本期模型」按期管理
             </span>
           </div>
           <Button variant="primary" onClick={openNewModel}>
@@ -758,7 +956,7 @@ export function Settings() {
         {activeModels.length === 0 ? (
           <EmptyState
             title={archivedModels.length > 0 ? "没有启用的模型" : "尚未创建模型"}
-            text="模型档案不含评分；评分仍由排行、详情或工作台的评分弹窗写入。"
+            text="全局模型库跨期共享模型档案与评语；新建后可在工作台加入对应期次。"
           >
             <Button variant="primary" onClick={openNewModel}>
               {archivedModels.length > 0 ? "新增模型" : "创建第一个模型"}
@@ -770,7 +968,7 @@ export function Settings() {
               <span>#</span>
               <span>模型</span>
               <span>slug</span>
-              <span>完整度</span>
+              <span>参评期次</span>
               <span className={styles.actionsHead}>操作</span>
             </div>
             {activeModels.map((model, index) => (
@@ -779,28 +977,22 @@ export function Settings() {
                 <div className={styles.nameBlock}>
                   <span className={styles.nameLine}>
                     <span className={styles.itemName}>{model.name}</span>
-                    {model.hidden ? <span className={`${styles.statusTag} ${styles.statusIdle}`}>已隐藏</span> : null}
+                    {model.commentary?.trim() ? (
+                      <span className={`${styles.statusTag} ${styles.statusIdle}`}>
+                        {model.commentaryPublic ? "公开评语" : "私密评语"}
+                      </span>
+                    ) : null}
                   </span>
                   <span className={styles.itemMeta}>{model.vendor || "—"}</span>
                 </div>
                 <span className={styles.slug}>{model.slug}</span>
-                <span className={styles.scoreCount}>
-                  {model.scoredDimensions} / {scoreableDimensions.length}
-                </span>
+                <span className={styles.scoreCount}>{model.editionCount} 期</span>
                 <div className={styles.rowActions}>
                   <IconButton label={`查看 ${model.name} 详情`} onClick={() => navigate(`/models/${model.slug}`)}>
                     <Icon name="arrowRight" />
                   </IconButton>
                   <IconButton label={`编辑模型：${model.name}`} onClick={() => openModel(model)}>
                     <Icon name="edit" />
-                  </IconButton>
-                  <IconButton
-                    label={model.hidden ? `显示模型：${model.name}` : `隐藏模型：${model.name}`}
-                    active={model.hidden}
-                    aria-pressed={model.hidden}
-                    onClick={() => void toggleModelHidden(model)}
-                  >
-                    <Icon name={model.hidden ? "eyeOff" : "eye"} />
                   </IconButton>
                   <IconButton label={`归档模型：${model.name}`} onClick={() => void archiveModel(model)}>
                     <Icon name="archive" />
@@ -852,7 +1044,7 @@ export function Settings() {
         <div className={styles.panelHead}>
           <div className={styles.panelIntro}>
             <p className={ui.sectionLabel}>显示</p>
-            <span className={ui.sectionMeta}>显示偏好</span>
+            <span className={ui.sectionMeta}>全站显示口径与本机偏好（各期榜单备注请在「期次」内编辑）</span>
           </div>
         </div>
         {readError ? (
@@ -930,29 +1122,6 @@ export function Settings() {
             {dimensionScoreEmphasis ? "开启" : "关闭"}
           </span>
         </label>
-        <div className={styles.notesEditor}>
-          <TextAreaField
-            id="ranking-notes"
-            label="排行榜备注（Markdown）"
-            rows={8}
-            value={notesDraft}
-            error={notesError || undefined}
-            disabled={displayLoading || displaySaving || Boolean(readError)}
-            onChange={(event) => {
-              setNotesDraft(event.target.value);
-              if (notesError) setNotesError("");
-            }}
-          />
-          <div className={styles.notesActions}>
-            <Button
-              variant="primary"
-              onClick={() => void saveNotes()}
-              disabled={!notesDirty || displayLoading || displaySaving || Boolean(readError)}
-            >
-              {displaySaving ? "保存中…" : "保存"}
-            </Button>
-          </div>
-        </div>
       </section>
     );
   } else {
@@ -961,31 +1130,33 @@ export function Settings() {
         <div className={styles.panelHead}>
           <div className={styles.panelIntro}>
             <p className={ui.sectionLabel}>数据</p>
-            <span className={ui.sectionMeta}>模型与评分 JSON 导出 / 仅管理员</span>
+            <span className={ui.sectionMeta}>全量多期 JSON 导出 / 仅管理员</span>
           </div>
         </div>
         <div className={styles.dataGrid}>
           <div>
-            <span>维度</span>
-            <strong>{dimensions.length}</strong>
+            <span>期次</span>
+            <strong>{editions.length}</strong>
           </div>
           <div>
-            <span>模型</span>
+            <span>全局模型</span>
             <strong>{models.length}</strong>
           </div>
           <div>
-            <span>评分</span>
-            <strong>{totalScores}</strong>
+            <span>总维度</span>
+            <strong>{totalEditionDimensions}</strong>
           </div>
         </div>
         <div className={styles.exportBox}>
           <div>
-            <h2 className={styles.exportTitle}>导出 JSON</h2>
-            <p className={styles.exportText}>包含维度权重、归档项、模型评语、文字维度、私人备注与全部评分，可直接解析；完整备份以数据卷为准。</p>
+            <h2 className={styles.exportTitle}>导出全量多期 JSON</h2>
+            <p className={styles.exportText}>
+              导出格式 v2：包含全局模型库（含归档与评语备注）及全部期次的元数据、参评名单、按期隐藏、维度、评分、跳过与文字记录。
+            </p>
           </div>
           <Button variant="primary" onClick={() => void exportJSON()} disabled={exporting}>
             <Icon name="download" size={14} />
-            {exporting ? "导出中…" : "导出 JSON"}
+            {exporting ? "导出中…" : "导出全量多期 JSON"}
           </Button>
         </div>
         <p className={styles.backupNote}>数据库文件位于服务端 DB_PATH，完整备份以数据卷为准。</p>
@@ -998,13 +1169,11 @@ export function Settings() {
       <PageHeading kicker={monthKicker(session.now, "设置")} title="设置">
         <div className={ui.stats}>
           <div className={ui.statsTop}>
-            <span>{activeDimensions.length} 个启用维度</span>
-            <span>
-              权重合计 <strong className={ui.statStrong}>{totalWeight}</strong>
-            </span>
+            <span>{editions.length} 个期次</span>
+            <span>{activeModels.length} 个模型</span>
           </div>
           <div className={ui.statsBottom}>
-            <span>{activeModels.length} 个模型</span>
+            <span>权重合计 {totalWeight}</span>
             <span>{totalScores} 条评分</span>
           </div>
         </div>
@@ -1035,17 +1204,48 @@ export function Settings() {
 
       {panel}
 
-      <DimensionDialog
-        open={dimensionOpen}
-        dimension={dimensionEdit}
-        groups={groupNames}
-        onClose={() => setDimensionOpen(false)}
+      <EditionDialog
+        open={editionOpen}
+        edition={editionEdit}
+        onClose={() => setEditionOpen(false)}
+        onSaved={(slug) => {
+          const nextParams = new URLSearchParams(params);
+          nextParams.set("edition", slug);
+          setParams(nextParams);
+          refreshAll();
+        }}
+      />
+      <CopyEditionDialog
+        open={copySource != null}
+        source={copySource}
+        onClose={() => setCopySource(null)}
+        onSaved={(slug) => {
+          const nextParams = new URLSearchParams(params);
+          nextParams.set("edition", slug);
+          setParams(nextParams);
+          refreshAll();
+        }}
+      />
+      {activeDimEditionSlug ? (
+        <DimensionDialog
+          open={dimensionOpen}
+          editionSlug={activeDimEditionSlug}
+          dimension={dimensionEdit}
+          groups={groupNames}
+          onClose={() => setDimensionOpen(false)}
+          onSaved={refreshAll}
+        />
+      ) : null}
+      <ModelDialog
+        open={modelOpen}
+        model={modelEdit}
+        models={activeModels}
+        onClose={() => setModelOpen(false)}
         onSaved={refreshAll}
       />
-      <ModelDialog open={modelOpen} model={modelEdit} models={activeModels} onClose={() => setModelOpen(false)} onSaved={refreshAll} />
 
       <p className={styles.footerNote}>
-        维度与模型的永久删除不可恢复。需要留存时先导出 JSON。 <Link to="/">返回排行</Link>
+        期次、维度与模型的永久删除不可恢复。需要留存时先导出全量多期 JSON。 <Link to="/">返回排行</Link>
       </p>
     </div>
   );

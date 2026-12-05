@@ -24,10 +24,11 @@ import (
 const testPassword = "correct horse battery"
 
 type env struct {
-	server *httptest.Server
-	admin  *http.Client
-	anon   *http.Client
-	store  *store.Store
+	server        *httptest.Server
+	admin         *http.Client
+	anon          *http.Client
+	store         *store.Store
+	seededDefault bool
 }
 
 func newEnv(t *testing.T) *env {
@@ -101,10 +102,57 @@ func (e *env) login(t *testing.T) {
 	}
 }
 
+func (e *env) ensureDefaultEdition(t *testing.T) string {
+	t.Helper()
+	if e.seededDefault {
+		return "v1"
+	}
+	code, body, _ := e.do(t, e.admin, http.MethodPost, "/api/editions", map[string]any{
+		"name": "第 1 期", "slug": "v1", "rankingNotes": "",
+	}, nil)
+	if code != http.StatusCreated && code != http.StatusConflict {
+		t.Fatalf("seed v1 edition = %d %s", code, body)
+	}
+	code, body, _ = e.do(t, e.admin, http.MethodPatch, "/api/editions/v1", map[string]any{
+		"published": true, "isDefault": true,
+	}, nil)
+	if code != http.StatusOK {
+		t.Fatalf("publish v1 edition = %d %s", code, body)
+	}
+	e.seededDefault = true
+	return "v1"
+}
+
+func createEdition(t *testing.T, e *env, slug, name string, published, isDefault bool) int64 {
+	t.Helper()
+	code, body, _ := e.do(t, e.admin, http.MethodPost, "/api/editions", map[string]any{
+		"name": name, "slug": slug, "rankingNotes": "",
+	}, nil)
+	if code != http.StatusCreated {
+		t.Fatalf("create edition %s = %d %s", slug, code, body)
+	}
+	var out struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatal(err)
+	}
+	if published || isDefault {
+		code, body, _ = e.do(t, e.admin, http.MethodPatch, "/api/editions/"+slug, map[string]any{
+			"published": published, "isDefault": isDefault,
+		}, nil)
+		if code != http.StatusOK {
+			t.Fatalf("publish edition %s = %d %s", slug, code, body)
+		}
+	}
+	return out.ID
+}
+
 func createDimension(t *testing.T, e *env, name string, weight int) int64 {
 	t.Helper()
+	edSlug := e.ensureDefaultEdition(t)
 	code, body, _ := e.do(t, e.admin, http.MethodPost, "/api/dimensions", map[string]any{
-		"name": name, "description": "", "weight": weight,
+		"editionSlug": edSlug, "name": name, "description": "", "weight": weight,
 	}, nil)
 	if code != http.StatusCreated {
 		t.Fatalf("create dimension = %d %s", code, body)
@@ -120,8 +168,9 @@ func createDimension(t *testing.T, e *env, name string, weight int) int64 {
 
 func createTextDimension(t *testing.T, e *env, name string) int64 {
 	t.Helper()
+	edSlug := e.ensureDefaultEdition(t)
 	code, body, _ := e.do(t, e.admin, http.MethodPost, "/api/dimensions", map[string]any{
-		"name": name, "description": "", "weight": 0, "textMode": true,
+		"editionSlug": edSlug, "name": name, "description": "", "weight": 0, "textMode": true,
 	}, nil)
 	if code != http.StatusCreated {
 		t.Fatalf("create text dimension = %d %s", code, body)
@@ -137,8 +186,9 @@ func createTextDimension(t *testing.T, e *env, name string) int64 {
 
 func createModel(t *testing.T, e *env, slug, name string) {
 	t.Helper()
+	edSlug := e.ensureDefaultEdition(t)
 	code, body, _ := e.do(t, e.admin, http.MethodPost, "/api/models", map[string]any{
-		"name": name, "slug": slug, "vendor": "Vendor", "notes": "private note",
+		"name": name, "slug": slug, "vendor": "Vendor", "notes": "private note", "editionSlug": edSlug,
 	}, nil)
 	if code != http.StatusCreated {
 		t.Fatalf("create model = %d %s", code, body)
@@ -308,15 +358,15 @@ func TestValidationConflictsAndArchive(t *testing.T) {
 	e.login(t)
 	dimID := createDimension(t, e, "Reasoning", 50)
 
-	code, body, _ := e.do(t, e.admin, http.MethodPost, "/api/dimensions", map[string]any{"name": "Reasoning", "weight": 10}, nil)
+	code, body, _ := e.do(t, e.admin, http.MethodPost, "/api/dimensions", map[string]any{"editionSlug": "v1", "name": "Reasoning", "weight": 10}, nil)
 	if code != http.StatusConflict {
 		t.Fatalf("duplicate dimension = %d %s", code, body)
 	}
-	code, body, _ = e.do(t, e.admin, http.MethodPost, "/api/dimensions", map[string]any{"name": "X", "weight": 101}, nil)
+	code, body, _ = e.do(t, e.admin, http.MethodPost, "/api/dimensions", map[string]any{"editionSlug": "v1", "name": "X", "weight": 101}, nil)
 	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "weight") {
 		t.Fatalf("weight validation = %d %s", code, body)
 	}
-	code, _, _ = e.do(t, e.admin, http.MethodPost, "/api/dimensions", map[string]any{"name": "X", "weight": 10, "unknown": true}, nil)
+	code, _, _ = e.do(t, e.admin, http.MethodPost, "/api/dimensions", map[string]any{"editionSlug": "v1", "name": "X", "weight": 10, "unknown": true}, nil)
 	if code != http.StatusBadRequest {
 		t.Fatalf("unknown field = %d, want 400", code)
 	}
@@ -443,34 +493,23 @@ func TestPutScoreKeepsNoteWhenOmitted(t *testing.T) {
 func TestDisplaySettingsEndpoint(t *testing.T) {
 	e := newEnv(t)
 	path := "/api/display-settings"
-	settings := func(percentage, percentageMax, maintenance bool, notes string) map[string]any {
+	settings := func(percentage, percentageMax, maintenance bool) map[string]any {
 		return map[string]any{
 			"scorePercentageMode":    percentage,
 			"scorePercentageMaxMode": percentageMax,
 			"maintenanceMode":        maintenance,
-			"rankingNotes":           notes,
 		}
-	}
-	notesOf := func(t *testing.T, body []byte) string {
-		t.Helper()
-		var payload struct {
-			RankingNotes string `json:"rankingNotes"`
-		}
-		if err := json.Unmarshal(body, &payload); err != nil {
-			t.Fatalf("decode rankingNotes: %v", err)
-		}
-		return payload.RankingNotes
 	}
 
 	code, body, header := e.do(t, e.anon, http.MethodGet, path, nil, nil)
-	if code != http.StatusOK || !strings.Contains(string(body), `"scorePercentageMode":false`) || !strings.Contains(string(body), `"scorePercentageMaxMode":false`) || !strings.Contains(string(body), `"maintenanceMode":false`) || !strings.Contains(string(body), `"rankingNotes":""`) {
+	if code != http.StatusOK || !strings.Contains(string(body), `"scorePercentageMode":false`) || !strings.Contains(string(body), `"scorePercentageMaxMode":false`) || !strings.Contains(string(body), `"maintenanceMode":false`) {
 		t.Fatalf("anonymous default = %d %s", code, body)
 	}
 	if header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("GET cache-control = %q", header.Get("Cache-Control"))
 	}
 
-	code, _, _ = e.do(t, e.anon, http.MethodPut, path, settings(true, false, true, ""), nil)
+	code, _, _ = e.do(t, e.anon, http.MethodPut, path, settings(true, false, true), nil)
 	if code != http.StatusUnauthorized {
 		t.Fatalf("anonymous put = %d, want 401", code)
 	}
@@ -488,24 +527,8 @@ func TestDisplaySettingsEndpoint(t *testing.T) {
 	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "maintenanceMode") {
 		t.Fatalf("missing maintenance = %d %s, want 422", code, body)
 	}
-	code, body, _ = e.do(t, e.admin, http.MethodPut, path, map[string]any{
-		"scorePercentageMode": true, "scorePercentageMaxMode": true, "maintenanceMode": false,
-	}, nil)
-	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "rankingNotes") {
-		t.Fatalf("missing notes = %d %s, want 422", code, body)
-	}
-	code, body, _ = e.do(t, e.admin, http.MethodPut, path, map[string]any{
-		"scorePercentageMode": true, "scorePercentageMaxMode": true, "maintenanceMode": false, "rankingNotes": nil,
-	}, nil)
-	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "rankingNotes") {
-		t.Fatalf("null notes = %d %s, want 422", code, body)
-	}
-	code, body, _ = e.do(t, e.admin, http.MethodPut, path, settings(true, true, false, strings.Repeat("a", 20001)), nil)
-	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "rankingNotes") {
-		t.Fatalf("too long notes = %d %s, want 422", code, body)
-	}
 	code, body, _ = e.do(t, e.anon, http.MethodGet, path, nil, nil)
-	if code != http.StatusOK || strings.Contains(string(body), `"scorePercentageMode":true`) || notesOf(t, body) != "" {
+	if code != http.StatusOK || strings.Contains(string(body), `"scorePercentageMode":true`) {
 		t.Fatalf("failed validation changed settings = %d %s", code, body)
 	}
 	code, _, _ = e.do(t, e.admin, http.MethodPut, path, map[string]any{
@@ -517,13 +540,12 @@ func TestDisplaySettingsEndpoint(t *testing.T) {
 	if code != http.StatusBadRequest {
 		t.Fatalf("unknown field = %d, want 400", code)
 	}
-	code, _, _ = e.do(t, e.admin, http.MethodPut, path, settings(true, false, true, ""), map[string]string{"Origin": "https://evil.test"})
+	code, _, _ = e.do(t, e.admin, http.MethodPut, path, settings(true, false, true), map[string]string{"Origin": "https://evil.test"})
 	if code != http.StatusForbidden {
 		t.Fatalf("cross-origin put = %d, want 403", code)
 	}
 
-	notes := "# 评审规则\n\n- 只比较同价位模型\n- 引用以官方文档为准\n"
-	code, body, header = e.do(t, e.admin, http.MethodPut, path, settings(true, true, false, notes), nil)
+	code, body, header = e.do(t, e.admin, http.MethodPut, path, settings(true, true, false), nil)
 	if code != http.StatusOK ||
 		!strings.Contains(string(body), `"scorePercentageMode":true`) ||
 		!strings.Contains(string(body), `"scorePercentageMaxMode":true`) ||
@@ -537,22 +559,12 @@ func TestDisplaySettingsEndpoint(t *testing.T) {
 	if code != http.StatusOK ||
 		!strings.Contains(string(body), `"scorePercentageMode":true`) ||
 		!strings.Contains(string(body), `"scorePercentageMaxMode":true`) ||
-		!strings.Contains(string(body), `"maintenanceMode":false`) ||
-		notesOf(t, body) != notes {
+		!strings.Contains(string(body), `"maintenanceMode":false`) {
 		t.Fatalf("anonymous read after write = %d %s", code, body)
 	}
-	boundary := strings.Repeat("🙂", 20000)
-	code, body, _ = e.do(t, e.admin, http.MethodPut, path, settings(false, false, true, boundary), nil)
-	if code != http.StatusOK || notesOf(t, body) != boundary {
-		t.Fatalf("boundary notes = %d, want 20000 code points accepted", code)
-	}
-	code, body, _ = e.do(t, e.anon, http.MethodGet, path, nil, nil)
-	if code != http.StatusOK || notesOf(t, body) != boundary || !strings.Contains(string(body), `"maintenanceMode":true`) {
-		t.Fatalf("boundary notes after read = %d", code)
-	}
-	code, body, _ = e.do(t, e.admin, http.MethodPut, path, settings(false, false, false, ""), nil)
-	if code != http.StatusOK || !strings.Contains(string(body), `"maintenanceMode":false`) || notesOf(t, body) != "" {
-		t.Fatalf("clear notes = %d %s", code, body)
+	code, body, _ = e.do(t, e.admin, http.MethodPut, path, settings(false, false, false), nil)
+	if code != http.StatusOK || !strings.Contains(string(body), `"maintenanceMode":false`) {
+		t.Fatalf("clear settings = %d %s", code, body)
 	}
 }
 
@@ -583,7 +595,6 @@ func TestMaintenanceGate(t *testing.T) {
 			"scorePercentageMode":    percentage,
 			"scorePercentageMaxMode": false,
 			"maintenanceMode":        maintenance,
-			"rankingNotes":           "",
 		}, nil)
 		if code != http.StatusOK {
 			t.Fatalf("set maintenance=%v = %d %s", maintenance, code, body)
@@ -630,11 +641,12 @@ func TestMaintenanceGate(t *testing.T) {
 	}
 
 	// The administrator keeps full access.
+	e.ensureDefaultEdition(t)
 	code, body, _ = e.do(t, e.admin, http.MethodGet, "/api/rankings", nil, nil)
 	if code != http.StatusOK {
 		t.Fatalf("admin rankings during maintenance = %d %s", code, body)
 	}
-	code, body, _ = e.do(t, e.admin, http.MethodPost, "/api/dimensions", map[string]any{"name": "D", "description": "", "weight": 10}, nil)
+	code, body, _ = e.do(t, e.admin, http.MethodPost, "/api/dimensions", map[string]any{"editionSlug": "v1", "name": "D", "description": "", "weight": 10}, nil)
 	if code != http.StatusCreated {
 		t.Fatalf("admin write during maintenance = %d %s", code, body)
 	}
@@ -663,14 +675,25 @@ func TestExportAndStatic(t *testing.T) {
 	if err := json.Unmarshal(body, &snapshot); err != nil {
 		t.Fatalf("export is not JSON: %v", err)
 	}
-	for _, key := range []string{"version", "exportedAt", "dimensions", "models", "scores", "skips", "texts"} {
+	if snapshot["version"] != float64(2) {
+		t.Fatalf("export version = %v, want 2", snapshot["version"])
+	}
+	for _, key := range []string{"version", "exportedAt", "models", "editions"} {
 		if _, ok := snapshot[key]; !ok {
 			t.Fatalf("export missing %q", key)
 		}
 	}
+	editionsList, ok := snapshot["editions"].([]any)
+	if !ok || len(editionsList) != 1 {
+		t.Fatalf("export editions = %#v", snapshot["editions"])
+	}
+	firstEd, ok := editionsList[0].(map[string]any)
+	if !ok {
+		t.Fatalf("export edition item = %#v", editionsList[0])
+	}
 	// A payload without skips still holds an empty array, never null.
-	if skips, ok := snapshot["skips"].([]any); !ok || len(skips) != 0 {
-		t.Fatalf("empty export skips = %#v", snapshot["skips"])
+	if skips, ok := firstEd["skips"].([]any); !ok || len(skips) != 0 {
+		t.Fatalf("empty export skips = %#v", firstEd["skips"])
 	}
 
 	code, body, _ = e.do(t, e.admin, http.MethodPut, "/api/models/m/skips/"+itoa(dimID), nil, nil)
@@ -684,9 +707,11 @@ func TestExportAndStatic(t *testing.T) {
 	if err := json.Unmarshal(body, &snapshot); err != nil {
 		t.Fatalf("export after skip is not JSON: %v", err)
 	}
-	skips, ok := snapshot["skips"].([]any)
+	editionsList = snapshot["editions"].([]any)
+	firstEd = editionsList[0].(map[string]any)
+	skips, ok := firstEd["skips"].([]any)
 	if !ok || len(skips) != 1 {
-		t.Fatalf("export skips = %#v", snapshot["skips"])
+		t.Fatalf("export skips = %#v", firstEd["skips"])
 	}
 	if entry, ok := skips[0].(map[string]any); !ok || entry["modelSlug"] != "m" || entry["dimensionId"] != float64(dimID) {
 		t.Fatalf("export skip entry = %#v", skips[0])
@@ -731,6 +756,20 @@ func (e *env) dimensionList(t *testing.T, client *http.Client, path string) []di
 	if code != http.StatusOK {
 		t.Fatalf("GET %s = %d %s", path, code, body)
 	}
+	if path == "/api/export" {
+		var out struct {
+			Editions []struct {
+				Dimensions []dimensionSummary `json:"dimensions"`
+			} `json:"editions"`
+		}
+		if err := json.Unmarshal(body, &out); err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		if len(out.Editions) == 0 {
+			return nil
+		}
+		return out.Editions[0].Dimensions
+	}
 	var out struct {
 		Dimensions []dimensionSummary `json:"dimensions"`
 	}
@@ -751,8 +790,9 @@ func dimensionIDs(list []dimensionSummary) []int64 {
 func TestReorderDimensionsFlow(t *testing.T) {
 	e := newEnv(t)
 	e.login(t)
+	e.ensureDefaultEdition(t)
 
-	code, body, _ := e.do(t, e.admin, http.MethodPut, "/api/dimensions/order", map[string]any{"ids": []int64{}}, nil)
+	code, body, _ := e.do(t, e.admin, http.MethodPut, "/api/dimensions/order", map[string]any{"editionSlug": "v1", "ids": []int64{}}, nil)
 	if code != http.StatusNoContent {
 		t.Fatalf("empty library order = %d %s", code, body)
 	}
@@ -763,7 +803,7 @@ func TestReorderDimensionsFlow(t *testing.T) {
 	createModel(t, e, "model-a", "Model A")
 
 	want := []int64{third, first, second}
-	code, body, _ = e.do(t, e.admin, http.MethodPut, "/api/dimensions/order", map[string]any{"ids": want}, nil)
+	code, body, _ = e.do(t, e.admin, http.MethodPut, "/api/dimensions/order", map[string]any{"editionSlug": "v1", "ids": want}, nil)
 	if code != http.StatusNoContent {
 		t.Fatalf("reorder = %d %s", code, body)
 	}
@@ -788,12 +828,12 @@ func TestReorderDimensionsFlow(t *testing.T) {
 
 	before := e.dimensionList(t, e.admin, "/api/dimensions?includeArchived=1")
 	for name, payload := range map[string]any{
-		"missing":      map[string]any{},
-		"null":         map[string]any{"ids": nil},
-		"short":        map[string]any{"ids": []int64{third, first}},
-		"unknown":      map[string]any{"ids": []int64{third, first, second, 999}},
-		"duplicate":    map[string]any{"ids": []int64{third, third, first}},
-		"non-positive": map[string]any{"ids": []int64{third, first, 0}},
+		"missing":      map[string]any{"editionSlug": "v1"},
+		"null":         map[string]any{"editionSlug": "v1", "ids": nil},
+		"short":        map[string]any{"editionSlug": "v1", "ids": []int64{third, first}},
+		"unknown":      map[string]any{"editionSlug": "v1", "ids": []int64{third, first, second, 999}},
+		"duplicate":    map[string]any{"editionSlug": "v1", "ids": []int64{third, third, first}},
+		"non-positive": map[string]any{"editionSlug": "v1", "ids": []int64{third, first, 0}},
 	} {
 		code, body, _ = e.do(t, e.admin, http.MethodPut, "/api/dimensions/order", payload, nil)
 		wantStatus := http.StatusUnprocessableEntity
@@ -807,11 +847,11 @@ func TestReorderDimensionsFlow(t *testing.T) {
 			t.Fatalf("%s order missing fields.ids: %s", name, body)
 		}
 	}
-	code, body, _ = e.do(t, e.admin, http.MethodPut, "/api/dimensions/order", map[string]any{"ids": "broken"}, nil)
+	code, body, _ = e.do(t, e.admin, http.MethodPut, "/api/dimensions/order", map[string]any{"editionSlug": "v1", "ids": "broken"}, nil)
 	if code != http.StatusBadRequest {
 		t.Fatalf("type error order = %d %s, want 400", code, body)
 	}
-	code, body, _ = e.do(t, e.admin, http.MethodPut, "/api/dimensions/order", map[string]any{"ids": []int64{}}, nil)
+	code, body, _ = e.do(t, e.admin, http.MethodPut, "/api/dimensions/order", map[string]any{"editionSlug": "v1", "ids": []int64{}}, nil)
 	if code != http.StatusConflict {
 		t.Fatalf("empty order on non-empty library = %d %s, want 409", code, body)
 	}
@@ -920,13 +960,15 @@ func TestModelVisibilityArchiveAndText(t *testing.T) {
 	createModel(t, e, "hidden", "Hidden")
 	createModel(t, e, "archived", "Archived")
 
-	code, body, _ := e.do(t, e.admin, http.MethodPatch, "/api/models/hidden", map[string]any{"hidden": true}, nil)
+	code, body, _ := e.do(t, e.admin, http.MethodPut, "/api/editions/v1/models", map[string]any{
+		"hidden": map[string]bool{"hidden": true},
+	}, nil)
 	if code != http.StatusOK || !strings.Contains(string(body), `"hidden":true`) {
-		t.Fatalf("hide model = %d %s", code, body)
+		t.Fatalf("hide model in edition = %d %s", code, body)
 	}
 	code, detail, _ := e.do(t, e.admin, http.MethodGet, "/api/models/hidden", nil, nil)
 	if code != http.StatusOK || !strings.Contains(string(detail), `"name":"Hidden"`) || !strings.Contains(string(detail), `"vendor":"Vendor"`) || !strings.Contains(string(detail), "private note") {
-		t.Fatalf("hidden-only patch clobbered profile: %d %s", code, detail)
+		t.Fatalf("hidden detail = %d %s", code, detail)
 	}
 
 	code, models, _ := e.do(t, e.anon, http.MethodGet, "/api/models", nil, nil)
@@ -934,8 +976,8 @@ func TestModelVisibilityArchiveAndText(t *testing.T) {
 		t.Fatalf("anonymous list must exclude hidden models: %d %s", code, models)
 	}
 	code, models, _ = e.do(t, e.admin, http.MethodGet, "/api/models", nil, nil)
-	if code != http.StatusOK || !strings.Contains(string(models), `"slug":"hidden"`) || !strings.Contains(string(models), `"hidden":true`) {
-		t.Fatalf("admin default list must include hidden models: %d %s", code, models)
+	if code != http.StatusOK || !strings.Contains(string(models), `"slug":"hidden"`) || !strings.Contains(string(models), `"editionCount":1`) {
+		t.Fatalf("admin global list must include models with editionCount: %d %s", code, models)
 	}
 	code, _, _ = e.do(t, e.anon, http.MethodGet, "/api/models/hidden", nil, nil)
 	if code != http.StatusNotFound {
@@ -1063,6 +1105,20 @@ func (e *env) dimensionBaselines(t *testing.T, client *http.Client, path string)
 	if code != http.StatusOK {
 		t.Fatalf("GET %s = %d %s", path, code, body)
 	}
+	if path == "/api/export" {
+		var out struct {
+			Editions []struct {
+				Dimensions []baselineDimension `json:"dimensions"`
+			} `json:"editions"`
+		}
+		if err := json.Unmarshal(body, &out); err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		if len(out.Editions) == 0 {
+			return nil
+		}
+		return out.Editions[0].Dimensions
+	}
 	var out struct {
 		Dimensions []baselineDimension `json:"dimensions"`
 	}
@@ -1075,8 +1131,9 @@ func (e *env) dimensionBaselines(t *testing.T, client *http.Client, path string)
 func TestEffectiveBaselineNullKeys(t *testing.T) {
 	e := newEnv(t)
 	e.login(t)
+	e.ensureDefaultEdition(t)
 	code, body, _ := e.do(t, e.admin, http.MethodPost, "/api/dimensions", map[string]any{
-		"name": "Empty", "description": "", "weight": 10,
+		"editionSlug": "v1", "name": "Empty", "description": "", "weight": 10,
 	}, nil)
 	if code != http.StatusCreated {
 		t.Fatalf("create unscored dimension = %d %s", code, body)
@@ -1094,14 +1151,28 @@ func TestEffectiveBaselineNullKeys(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatalf("GET %s = %d %s", path, code, body)
 		}
-		var payload struct {
-			Dimensions []map[string]any `json:"dimensions"`
-		}
-		if err := json.Unmarshal(body, &payload); err != nil {
-			t.Fatalf("parse %s: %v", path, err)
+		var dims []map[string]any
+		if path == "/api/export" {
+			var payload struct {
+				Editions []struct {
+					Dimensions []map[string]any `json:"dimensions"`
+				} `json:"editions"`
+			}
+			if err := json.Unmarshal(body, &payload); err != nil {
+				t.Fatalf("parse %s: %v", path, err)
+			}
+			dims = payload.Editions[0].Dimensions
+		} else {
+			var payload struct {
+				Dimensions []map[string]any `json:"dimensions"`
+			}
+			if err := json.Unmarshal(body, &payload); err != nil {
+				t.Fatalf("parse %s: %v", path, err)
+			}
+			dims = payload.Dimensions
 		}
 		found := false
-		for _, dimension := range payload.Dimensions {
+		for _, dimension := range dims {
 			if dimension["name"] != "Empty" {
 				continue
 			}
@@ -1145,8 +1216,9 @@ func scoreOfSlug(ranking rankingOutput, slug string) *float64 {
 func TestDimensionBaselineFlow(t *testing.T) {
 	e := newEnv(t)
 	e.login(t)
+	e.ensureDefaultEdition(t)
 	code, body, _ := e.do(t, e.admin, http.MethodPost, "/api/dimensions", map[string]any{
-		"name": "Quality", "description": "", "weight": 100, "baselineMax": 10,
+		"editionSlug": "v1", "name": "Quality", "description": "", "weight": 100, "baselineMax": 10,
 	}, nil)
 	if code != http.StatusCreated {
 		t.Fatalf("create with baseline = %d %s", code, body)
@@ -1232,13 +1304,13 @@ func TestDimensionBaselineFlow(t *testing.T) {
 		}
 	}
 	code, body, _ = e.do(t, e.admin, http.MethodPost, "/api/dimensions", map[string]any{
-		"name": "Bad", "description": "", "weight": 10, "baselineMax": 0,
+		"editionSlug": "v1", "name": "Bad", "description": "", "weight": 10, "baselineMax": 0,
 	}, nil)
 	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "baselineMax") {
 		t.Fatalf("create baseline 0 = %d %s", code, body)
 	}
 	code, body, _ = e.do(t, e.admin, http.MethodPost, "/api/dimensions", map[string]any{
-		"name": "BadType", "description": "", "weight": 10, "baselineMax": "ten",
+		"editionSlug": "v1", "name": "BadType", "description": "", "weight": 10, "baselineMax": "ten",
 	}, nil)
 	if code != http.StatusBadRequest {
 		t.Fatalf("create baseline type error = %d %s, want 400", code, body)
@@ -1250,7 +1322,7 @@ func TestDimensionBaselineFlow(t *testing.T) {
 
 	// Text dimensions never carry a baseline, even through the write API.
 	code, body, _ = e.do(t, e.admin, http.MethodPost, "/api/dimensions", map[string]any{
-		"name": "TextFixed", "description": "", "weight": 0, "textMode": true, "baselineMax": 5,
+		"editionSlug": "v1", "name": "TextFixed", "description": "", "weight": 0, "textMode": true, "baselineMax": 5,
 	}, nil)
 	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"baselineMax"`) {
 		t.Fatalf("create text dimension with baseline = %d %s, want 422", code, body)
@@ -1281,7 +1353,9 @@ func TestHiddenModelDrivesPublicBaseline(t *testing.T) {
 			t.Fatalf("score %s = %d %s", slug, code, body)
 		}
 	}
-	code, body, _ := e.do(t, e.admin, http.MethodPatch, "/api/models/secret", map[string]any{"hidden": true}, nil)
+	code, body, _ := e.do(t, e.admin, http.MethodPut, "/api/editions/v1/models", map[string]any{
+		"hidden": map[string]bool{"secret": true},
+	}, nil)
 	if code != http.StatusOK {
 		t.Fatalf("hide = %d %s", code, body)
 	}
@@ -1331,9 +1405,10 @@ func TestHiddenModelDrivesPublicBaseline(t *testing.T) {
 func TestDimensionGroupNameFlow(t *testing.T) {
 	e := newEnv(t)
 	e.login(t)
+	e.ensureDefaultEdition(t)
 
 	code, body, _ := e.do(t, e.admin, http.MethodPost, "/api/dimensions", map[string]any{
-		"name": "Reasoning", "description": "", "weight": 50, "groupName": "  通用能力  ",
+		"editionSlug": "v1", "name": "Reasoning", "description": "", "weight": 50, "groupName": "  通用能力  ",
 	}, nil)
 	if code != http.StatusCreated {
 		t.Fatalf("create with group = %d %s", code, body)
@@ -1475,4 +1550,222 @@ func containsID(values []int64, want int64) bool {
 		}
 	}
 	return false
+}
+
+func TestEditionManagementAndIsolation(t *testing.T) {
+	e := newEnv(t)
+
+	// Anonymous access to write endpoints and edition model manager must fail with 401.
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPost, "/api/editions"},
+		{http.MethodPut, "/api/editions/order"},
+		{http.MethodPatch, "/api/editions/v1"},
+		{http.MethodPost, "/api/editions/v1/copy"},
+		{http.MethodDelete, "/api/editions/v1"},
+		{http.MethodGet, "/api/editions/v1/models"},
+		{http.MethodPut, "/api/editions/v1/models"},
+	} {
+		code, _, _ := e.do(t, e.anon, tc.method, tc.path, nil, nil)
+		if code != http.StatusUnauthorized {
+			t.Fatalf("anon %s %s = %d, want 401", tc.method, tc.path, code)
+		}
+	}
+
+	// Empty state returns safe null edition for anonymous rankings.
+	code, body, _ := e.do(t, e.anon, http.MethodGet, "/api/rankings", nil, nil)
+	if code != http.StatusOK || !strings.Contains(string(body), `"edition":null`) {
+		t.Fatalf("empty anon rankings = %d %s", code, body)
+	}
+
+	e.login(t)
+	// Reserved slug "order" rejected.
+	code, body, _ = e.do(t, e.admin, http.MethodPost, "/api/editions", map[string]any{
+		"name": "Order", "slug": "order", "rankingNotes": "",
+	}, nil)
+	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"slug"`) {
+		t.Fatalf("reserved slug order = %d %s", code, body)
+	}
+
+	// Create draft v1 -> anon sees 0 editions, admin sees 1 draft; setting draft default -> 422.
+	v1ID := createEdition(t, e, "v1", "第 1 期", false, false)
+	code, body, _ = e.do(t, e.anon, http.MethodGet, "/api/editions", nil, nil)
+	if code != http.StatusOK || !strings.Contains(string(body), `"editions":[]`) {
+		t.Fatalf("anon leaked draft edition = %d %s", code, body)
+	}
+	code, body, _ = e.do(t, e.admin, http.MethodPatch, "/api/editions/v1", map[string]any{"isDefault": true}, nil)
+	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"isDefault"`) {
+		t.Fatalf("draft as default = %d %s", code, body)
+	}
+
+	// Publish v1 as default and populate dimension + models.
+	code, body, _ = e.do(t, e.admin, http.MethodPatch, "/api/editions/v1", map[string]any{
+		"published": true, "isDefault": true, "rankingNotes": "v1 notes",
+	}, nil)
+	if code != http.StatusOK {
+		t.Fatalf("publish v1 = %d %s", code, body)
+	}
+	code, body, _ = e.do(t, e.admin, http.MethodPost, "/api/dimensions", map[string]any{
+		"editionSlug": "v1", "name": "Reasoning", "description": "", "weight": 100,
+	}, nil)
+	if code != http.StatusCreated {
+		t.Fatalf("create dim v1 = %d %s", code, body)
+	}
+	var d1 struct {
+		ID int64 `json:"id"`
+	}
+	_ = json.Unmarshal(body, &d1)
+
+	// Create m1 in v1, m2 unjoined.
+	for _, m := range []struct {
+		slug, name, ed string
+	}{
+		{"m1", "Model 1", "v1"},
+		{"m2", "Model 2", ""},
+	} {
+		code, body, _ = e.do(t, e.admin, http.MethodPost, "/api/models", map[string]any{
+			"slug": m.slug, "name": m.name, "vendor": "V", "notes": "private", "editionSlug": m.ed,
+		}, nil)
+		if code != http.StatusCreated {
+			t.Fatalf("create %s = %d %s", m.slug, code, body)
+		}
+	}
+	// Unjoined model m2 detail: 404 anon, 200 (edition: null) admin!
+	code, _, _ = e.do(t, e.anon, http.MethodGet, "/api/models/m2", nil, nil)
+	if code != http.StatusNotFound {
+		t.Fatalf("unjoined model anon detail = %d, want 404", code)
+	}
+	code, body, _ = e.do(t, e.admin, http.MethodGet, "/api/models/m2", nil, nil)
+	if code != http.StatusOK || !strings.Contains(string(body), `"edition":null`) || !strings.Contains(string(body), `"dimensions":[]`) {
+		t.Fatalf("unjoined model admin detail = %d %s", code, body)
+	}
+	// Scoring unjoined m2 -> 422 ErrNotInEdition.
+	code, body, _ = e.do(t, e.admin, http.MethodPut, "/api/models/m2/scores/"+itoa(d1.ID), map[string]any{"value": 8}, nil)
+	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"modelSlug"`) {
+		t.Fatalf("score unjoined model = %d %s", code, body)
+	}
+
+	// Score m1, join m2 + score m2, then remove m2 (score retained) -> excluded from baseline/rankings.
+	code, _, _ = e.do(t, e.admin, http.MethodPut, "/api/models/m1/scores/"+itoa(d1.ID), map[string]any{"value": 8}, nil)
+	if code != http.StatusOK {
+		t.Fatal("score m1")
+	}
+	code, _, _ = e.do(t, e.admin, http.MethodPut, "/api/editions/v1/models", map[string]any{"add": []string{"m2"}}, nil)
+	if code != http.StatusOK {
+		t.Fatal("add m2")
+	}
+	code, _, _ = e.do(t, e.admin, http.MethodPut, "/api/models/m2/scores/"+itoa(d1.ID), map[string]any{"value": 10}, nil)
+	if code != http.StatusOK {
+		t.Fatal("score m2")
+	}
+	code, body, _ = e.do(t, e.admin, http.MethodPut, "/api/editions/v1/models", map[string]any{"remove": []string{"m2"}}, nil)
+	if code != http.StatusOK || !strings.Contains(string(body), `"joined":false`) || !strings.Contains(string(body), `"scoreCount":1`) {
+		t.Fatalf("remove m2 keeping retained score = %d %s", code, body)
+	}
+	r1 := e.rankings(t, e.anon)
+	if len(r1.Models) != 1 || *r1.Dimensions[0].EffectiveBaselineMax != 8 {
+		t.Fatalf("removed model affected ranking/baseline: %+v", r1)
+	}
+
+	// Copy validation: copyScores without copyModels -> 422, reserved slug order -> 422.
+	code, _, _ = e.do(t, e.admin, http.MethodPost, "/api/editions/v1/copy", map[string]any{
+		"name": "Bad", "slug": "v2", "copyDimensions": true, "copyModels": false, "copyScores": true,
+	}, nil)
+	if code != http.StatusUnprocessableEntity {
+		t.Fatalf("copy invalid deps = %d, want 422", code)
+	}
+	code, _, _ = e.do(t, e.admin, http.MethodPost, "/api/editions/v1/copy", map[string]any{
+		"name": "Bad", "slug": "order", "copyDimensions": true, "copyModels": true, "copyScores": true,
+	}, nil)
+	if code != http.StatusUnprocessableEntity {
+		t.Fatalf("copy reserved slug order = %d, want 422", code)
+	}
+
+	// Copy v1 -> v2 (draft, position 1). Removed m2 retained score does not leak into v2.
+	code, body, _ = e.do(t, e.admin, http.MethodPost, "/api/editions/v1/copy", map[string]any{
+		"name": "第 2 期", "slug": "v2", "copyDimensions": true, "copyModels": true, "copyScores": true, "copyNotes": true,
+	}, nil)
+	if code != http.StatusCreated {
+		t.Fatalf("copy v2 = %d %s", code, body)
+	}
+	var v2 struct {
+		ID        int64 `json:"id"`
+		Published bool  `json:"published"`
+		Position  int   `json:"position"`
+	}
+	_ = json.Unmarshal(body, &v2)
+	if v2.Published || v2.Position != 1 {
+		t.Fatalf("copied v2 = %+v", v2)
+	}
+	// Anon access to draft v2 returns 404; admin reads v2 and resolves v2 via dimensionId.
+	code, _, _ = e.do(t, e.anon, http.MethodGet, "/api/rankings?edition=v2", nil, nil)
+	if code != http.StatusNotFound {
+		t.Fatalf("anon draft rankings = %d, want 404", code)
+	}
+	code, body, _ = e.do(t, e.admin, http.MethodGet, "/api/dimensions?edition=v2", nil, nil)
+	if code != http.StatusOK {
+		t.Fatalf("admin v2 dims = %d %s", code, body)
+	}
+	var v2Dims struct {
+		Dimensions []struct {
+			ID int64 `json:"id"`
+		} `json:"dimensions"`
+	}
+	_ = json.Unmarshal(body, &v2Dims)
+	v2DimID := v2Dims.Dimensions[0].ID
+
+	// Resolve edition by dimensionId cleanly locates draft v2!
+	code, body, _ = e.do(t, e.admin, http.MethodGet, "/api/rankings?includeHidden=1&dimensionId="+itoa(v2DimID), nil, nil)
+	if code != http.StatusOK || !strings.Contains(string(body), `"slug":"v2"`) {
+		t.Fatalf("rankings by dimensionId = %d %s", code, body)
+	}
+
+	// Publish v2, hide m1 only in v2, share global commentary on m1 -> cross-edition isolation!
+	code, _, _ = e.do(t, e.admin, http.MethodPatch, "/api/editions/v2", map[string]any{"published": true}, nil)
+	if code != http.StatusOK {
+		t.Fatal("publish v2")
+	}
+	code, _, _ = e.do(t, e.admin, http.MethodPut, "/api/editions/v2/models", map[string]any{"hidden": map[string]bool{"m1": true}}, nil)
+	if code != http.StatusOK {
+		t.Fatal("hide m1 in v2")
+	}
+	code, _, _ = e.do(t, e.admin, http.MethodPatch, "/api/models/m1", map[string]any{"commentary": "global review", "commentaryPublic": true}, nil)
+	if code != http.StatusOK {
+		t.Fatal("update commentary")
+	}
+	code, body, _ = e.do(t, e.anon, http.MethodGet, "/api/models/m1?edition=v1", nil, nil)
+	if code != http.StatusOK || strings.Contains(string(body), `"slug":"v2"`) || !strings.Contains(string(body), "global review") {
+		t.Fatalf("anon m1 v1 detail = %d %s", code, body)
+	}
+	code, _, _ = e.do(t, e.anon, http.MethodGet, "/api/models/m1?edition=v2", nil, nil)
+	if code != http.StatusNotFound {
+		t.Fatalf("anon m1 hidden in v2 = %d, want 404", code)
+	}
+	code, body, _ = e.do(t, e.admin, http.MethodGet, "/api/models/m1?edition=v2", nil, nil)
+	if code != http.StatusOK || !strings.Contains(string(body), `"hidden":true`) || !strings.Contains(string(body), "global review") {
+		t.Fatalf("admin m1 v2 detail = %d %s", code, body)
+	}
+
+	// Reorder editions -> v1 first, v2 second; unpublishing default v1 auto-clears default and falls back to v2!
+	code, _, _ = e.do(t, e.admin, http.MethodPut, "/api/editions/order", map[string]any{"ids": []int64{v1ID, v2.ID}}, nil)
+	if code != http.StatusNoContent {
+		t.Fatal("reorder editions")
+	}
+	code, body, _ = e.do(t, e.admin, http.MethodPatch, "/api/editions/v1", map[string]any{"published": false}, nil)
+	if code != http.StatusOK || !strings.Contains(string(body), `"isDefault":false`) {
+		t.Fatalf("unpublish default must clear isDefault = %d %s", code, body)
+	}
+	code, body, _ = e.do(t, e.anon, http.MethodGet, "/api/editions", nil, nil)
+	if code != http.StatusOK || !strings.Contains(string(body), `"defaultEditionSlug":"v2"`) {
+		t.Fatalf("fallback default edition = %d %s", code, body)
+	}
+
+	// Delete v1 -> global models m1, m2 remain intact.
+	code, _, _ = e.do(t, e.admin, http.MethodDelete, "/api/editions/v1", nil, nil)
+	if code != http.StatusNoContent {
+		t.Fatal("delete v1")
+	}
+	code, body, _ = e.do(t, e.admin, http.MethodGet, "/api/models", nil, nil)
+	if code != http.StatusOK || !strings.Contains(string(body), `"slug":"m1"`) || !strings.Contains(string(body), `"slug":"m2"`) {
+		t.Fatalf("deleting edition must keep global models = %d %s", code, body)
+	}
 }

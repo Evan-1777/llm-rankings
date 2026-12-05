@@ -43,9 +43,13 @@ func (s *Store) DeleteSkip(ctx context.Context, modelSlug string, dimensionID in
 	return err
 }
 
-// AllSkips returns every skip, used by rankings and export.
-func (s *Store) AllSkips(ctx context.Context) ([]Skip, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT model_id, dimension_id FROM score_skips ORDER BY model_id, dimension_id`)
+// SkipsForEdition returns every skip recorded on dimensions belonging to editionID.
+func (s *Store) SkipsForEdition(ctx context.Context, editionID int64) ([]Skip, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT sk.model_id, sk.dimension_id
+		FROM score_skips sk
+		JOIN dimensions d ON d.id = sk.dimension_id
+		WHERE d.edition_id = ?
+		ORDER BY sk.model_id, sk.dimension_id`, editionID)
 	if err != nil {
 		return nil, err
 	}
@@ -61,9 +65,13 @@ func (s *Store) AllSkips(ctx context.Context) ([]Skip, error) {
 	return out, rows.Err()
 }
 
-// SkipsForModel returns the skipped dimension ids of one model.
-func (s *Store) SkipsForModel(ctx context.Context, modelID int64) ([]int64, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT dimension_id FROM score_skips WHERE model_id = ? ORDER BY dimension_id`, modelID)
+// SkipsForModelInEdition returns the skipped dimension ids of one model within editionID.
+func (s *Store) SkipsForModelInEdition(ctx context.Context, modelID, editionID int64) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT sk.dimension_id
+		FROM score_skips sk
+		JOIN dimensions d ON d.id = sk.dimension_id
+		WHERE sk.model_id = ? AND d.edition_id = ?
+		ORDER BY sk.dimension_id`, modelID, editionID)
 	if err != nil {
 		return nil, err
 	}

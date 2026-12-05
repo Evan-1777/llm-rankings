@@ -1,10 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "../api/client";
-import type { Bootstrap, Dimension } from "../api/types";
+import type { Bootstrap, Dimension, EditionSummary } from "../api/types";
 
 interface SessionValue {
   authenticated: boolean;
   loading: boolean;
+  editions: EditionSummary[];
+  defaultEditionSlug: string | null;
   counts: Bootstrap["counts"];
   dimensions: Dimension[];
   totalWeight: number;
@@ -18,6 +20,8 @@ const emptyCounts = { models: 0, scoredModels: 0, dimensions: 0 };
 const SessionContext = createContext<SessionValue>({
   authenticated: false,
   loading: true,
+  editions: [],
+  defaultEditionSlug: null,
   counts: emptyCounts,
   dimensions: [],
   totalWeight: 0,
@@ -29,6 +33,8 @@ const SessionContext = createContext<SessionValue>({
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [authenticated, setAuthenticated] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [editions, setEditions] = useState<EditionSummary[]>([]);
+  const [defaultEditionSlug, setDefaultEditionSlug] = useState<string | null>(null);
   const [counts, setCounts] = useState(emptyCounts);
   const [dimensions, setDimensions] = useState<Dimension[]>([]);
   const [totalWeight, setTotalWeight] = useState(0);
@@ -38,6 +44,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       const data = await api.bootstrap();
       setAuthenticated(data.authenticated);
+      setEditions(data.editions);
+      setDefaultEditionSlug(data.defaultEditionSlug);
       setCounts(data.counts);
       setDimensions(data.dimensions);
       setTotalWeight(data.totalWeight);
@@ -70,8 +78,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const value = useMemo<SessionValue>(
-    () => ({ authenticated, loading, counts, dimensions, totalWeight, now, refresh, logout }),
-    [authenticated, loading, counts, dimensions, totalWeight, now, refresh, logout],
+    () => ({
+      authenticated,
+      loading,
+      editions,
+      defaultEditionSlug,
+      counts,
+      dimensions,
+      totalWeight,
+      now,
+      refresh,
+      logout,
+    }),
+    [authenticated, loading, editions, defaultEditionSlug, counts, dimensions, totalWeight, now, refresh, logout],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

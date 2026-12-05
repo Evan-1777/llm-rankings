@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import type { ModelDetail as ModelDetailData, RankingModel } from "../api/types";
 import { Button } from "../components/Button";
 import { DimensionScore } from "../components/DimensionScore";
+import { EditionSwitcher } from "../components/EditionSwitcher";
 import { Icon } from "../components/Icons";
 import { PageHeading } from "../components/PageHeading";
 import { ScoreDialog } from "../components/ScoreDialog";
@@ -38,15 +39,24 @@ function rankingModelFromDetail(detail: ModelDetailData): RankingModel {
 
 export function ModelDetail() {
   const { slug = "" } = useParams();
+  const [params, setParams] = useSearchParams();
+  const editionParam = params.get("edition")?.trim() || undefined;
   const navigate = useNavigate();
   const session = useSession();
   const { dimensionScoreEmphasis, scorePercentageMode, scorePercentageMaxMode } = useDisplayPreferences();
   const displayMode = { percentage: scorePercentageMode, maxShare: scorePercentageMaxMode };
   const [editOpen, setEditOpen] = useState(false);
-  const { data, loading, error, reload } = useAsyncData(async (signal) => {
-    const [detail, rankings] = await Promise.all([api.model(slug, signal), api.rankings(false, signal)]);
-    return { detail, rankings };
-  }, [slug]);
+  const { data, loading, error, reload } = useAsyncData(
+    async (signal) => {
+      const detail = await api.model(slug, signal, editionParam);
+      if (!detail.edition) {
+        return { detail, rankings: null };
+      }
+      const rankings = await api.rankings(false, signal, detail.edition.slug);
+      return { detail, rankings };
+    },
+    [slug, editionParam],
+  );
   useDocumentTitle(data?.detail.name ?? "模型详情");
   const numericDimensionIds = useMemo(
     () => (data?.detail.dimensions ?? []).filter((dimension) => !dimension.textMode).map((dimension) => dimension.id),
@@ -54,9 +64,9 @@ export function ModelDetail() {
   );
   const selfModel = useMemo(() => (data ? rankingModelFromDetail(data.detail) : null), [data]);
   const displayModels = useMemo(() => {
-    const models = data?.rankings.models ?? [];
+    const models = data?.rankings?.models ?? [];
     return selfModel && !models.some((model) => model.slug === selfModel.slug) ? [...models, selfModel] : models;
-  }, [data?.rankings.models, selfModel]);
+  }, [data?.rankings?.models, selfModel]);
   const scoreRanges = useMemo(
     () => dimensionScoreRanges(displayModels, numericDimensionIds),
     [displayModels, numericDimensionIds],
@@ -64,8 +74,8 @@ export function ModelDetail() {
   const compositeRange = useMemo(() => scoreRange(displayModels.map((model) => model.score)), [displayModels]);
   const compositeMax = useMemo(() => scoreMax(displayModels.map((model) => model.score)), [displayModels]);
   const ranksByDimension = useMemo(
-    () => dimensionRanks(data?.rankings.models ?? [], numericDimensionIds),
-    [data?.rankings.models, numericDimensionIds],
+    () => dimensionRanks(data?.rankings?.models ?? [], numericDimensionIds),
+    [data?.rankings?.models, numericDimensionIds],
   );
 
   const refreshAll = () => {
@@ -104,7 +114,9 @@ export function ModelDetail() {
   }
 
   const { detail, rankings } = data;
-  const ordered = rankings.models;
+  const activeEditionSlug = detail.edition?.slug ?? editionParam;
+  const editionQuery = activeEditionSlug ? `?edition=${encodeURIComponent(activeEditionSlug)}` : "";
+  const ordered = rankings?.models ?? [];
   const index = ordered.findIndex((model) => model.slug === detail.slug);
   const nextModel = index >= 0 && ordered.length > 1 ? ordered[(index + 1) % ordered.length] : null;
   const numericDimensions = detail.dimensions.filter((dimension) => !dimension.textMode);
@@ -113,9 +125,19 @@ export function ModelDetail() {
   // displayModels appends the current model when the public ranking omits it.
   const scoreModel = storedRow ?? selfModel;
 
+  const selectEdition = (nextSlug: string) => {
+    const next = new URLSearchParams(params);
+    next.set("edition", nextSlug);
+    setParams(next);
+  };
+
   return (
     <div className="shell page-enter">
-      <PageHeading kicker={`${detail.vendor || "模型"} / 模型详情`} title={detail.name} titleClassName={styles.title}>
+      <PageHeading
+        kicker={`${detail.vendor || "模型"} / 模型详情${detail.edition ? ` · ${detail.edition.name}` : ""}`}
+        title={detail.name}
+        titleClassName={styles.title}
+      >
         <div className={styles.headSide}>
           <div className={styles.scoreLine}>
             <span>{displayScoreLabel(displayMode, "综合分", "综合强度", "综合占比")}</span>
@@ -140,25 +162,43 @@ export function ModelDetail() {
 
       <div className={styles.actionsBar}>
         <div className={styles.navLinks}>
-          <Link to="/" className={styles.textLink}>
+          <Link to={activeEditionSlug ? `/?edition=${encodeURIComponent(activeEditionSlug)}` : "/"} className={styles.textLink}>
             <Icon name="arrowLeft" size={14} />
             返回排行
           </Link>
           {nextModel ? (
-            <Link to={`/models/${nextModel.slug}`} className={styles.textLink}>
+            <Link to={`/models/${nextModel.slug}${editionQuery}`} className={styles.textLink}>
               下一个模型：{nextModel.name}
               <Icon name="arrowRight" size={14} />
             </Link>
           ) : null}
         </div>
         <div className={ui.actions}>
-          {!detail.hidden ? (
-            <Button onClick={() => navigate(`/compare?models=${detail.slug}`)}>
+          {detail.editions.length > 1 ? (
+            <EditionSwitcher
+              editions={detail.editions}
+              value={activeEditionSlug}
+              onChange={selectEdition}
+              showStatusTags={session.authenticated}
+            />
+          ) : detail.edition ? (
+            <span className={ui.tag}>
+              {detail.edition.name}
+              {!detail.edition.published ? " · 草稿" : ""}
+            </span>
+          ) : null}
+          {!detail.hidden && detail.edition ? (
+            <Button
+              onClick={() => {
+                const prefix = activeEditionSlug ? `edition=${encodeURIComponent(activeEditionSlug)}&` : "";
+                navigate(`/compare?${prefix}models=${detail.slug}`);
+              }}
+            >
               <Icon name="compare" size={14} />
               对比
             </Button>
           ) : null}
-          {session.authenticated ? (
+          {session.authenticated && detail.edition ? (
             <Button variant="primary" onClick={() => setEditOpen(true)}>
               <Icon name={detail.score != null ? "edit" : "plus"} size={14} />
               {detail.score != null ? "编辑评分" : "添加评分"}
@@ -167,40 +207,61 @@ export function ModelDetail() {
         </div>
       </div>
 
-      <div className={ui.sectionHead}>
-        <p className={ui.sectionLabel}>维度得分</p>
-        <span className={`${styles.sectionNotes} ${styles.hideMobile}`}>
-          <span className={ui.sectionMeta}>
-            {scorePercentageMode
-              ? scorePercentageMaxMode
-                ? "最高分占比 / 100% = 同项最高分 / 相对条越强越长"
-                : "相对强度 / 100% = 最强，1% = 最弱 / 相对条越强越长"
-              : "相对条按最高分归一 / 名次按同维度已评分模型"}
-            {" / 跳过维度按 60% 中位分计入总分"}
-          </span>
-          {dimensionScoreEmphasis ? (
-            <span className={ui.legend}>
-              <span className={`${ui.legendSwatch} ${ui.legendLow}`} aria-hidden="true" />
-              低分红 <span aria-hidden="true">→</span>
-              <span className={`${ui.legendSwatch} ${ui.legendHigh}`} aria-hidden="true" />
-              高分蓝
-            </span>
-          ) : null}
-        </span>
-      </div>
-
-      {numericDimensions.length === 0 && textDimensions.length === 0 ? (
+      {detail.edition == null ? (
         <EmptyState
-          title="尚未设置维度权重"
-          text={session.authenticated ? "为维度设置大于 0 的权重后，模型评分会在这里展开。" : "管理员尚未启用任何维度。"}
+          title="尚未加入任何期次"
+          text="该模型已存在于全局模型库，在工作台「本期模型」中勾选加入对应期次后即可录入评分。"
         >
-          {session.authenticated ? (
-            <Button variant="primary" onClick={() => navigate("/settings?tab=dimensions")}>
-              前往维度设置
-            </Button>
-          ) : null}
+          <Button
+            variant="primary"
+            onClick={() => navigate("/workbench")}
+          >
+            前往工作台
+          </Button>
         </EmptyState>
       ) : (
+        <>
+          <div className={ui.sectionHead}>
+            <p className={ui.sectionLabel}>维度得分</p>
+            <span className={`${styles.sectionNotes} ${styles.hideMobile}`}>
+              <span className={ui.sectionMeta}>
+                {scorePercentageMode
+                  ? scorePercentageMaxMode
+                    ? "最高分占比 / 100% = 同项最高分 / 相对条越强越长"
+                    : "相对强度 / 100% = 最强，1% = 最弱 / 相对条越强越长"
+                  : "相对条按最高分归一 / 名次按同维度已评分模型"}
+                {" / 跳过维度按 60% 中位分计入总分"}
+              </span>
+              {dimensionScoreEmphasis ? (
+                <span className={ui.legend}>
+                  <span className={`${ui.legendSwatch} ${ui.legendLow}`} aria-hidden="true" />
+                  低分红 <span aria-hidden="true">→</span>
+                  <span className={`${ui.legendSwatch} ${ui.legendHigh}`} aria-hidden="true" />
+                  高分蓝
+                </span>
+              ) : null}
+            </span>
+          </div>
+
+          {numericDimensions.length === 0 && textDimensions.length === 0 ? (
+            <EmptyState
+              title="尚未设置维度权重"
+              text={session.authenticated ? "为维度设置大于 0 的权重后，模型评分会在这里展开。" : "管理员尚未启用任何维度。"}
+            >
+              {session.authenticated ? (
+                <Button
+                  variant="primary"
+                  onClick={() =>
+                    navigate(
+                      `/settings?tab=dimensions${activeEditionSlug ? `&edition=${encodeURIComponent(activeEditionSlug)}` : ""}`,
+                    )
+                  }
+                >
+                  前往维度设置
+                </Button>
+              ) : null}
+            </EmptyState>
+          ) : (
         <>
           {numericDimensions.length > 0 ? (
             <div className={styles.tableWrap}>
@@ -286,6 +347,8 @@ export function ModelDetail() {
           ) : null}
         </>
       )}
+        </>
+      )}
 
       {detail.commentary?.trim() ? (
         <section className={styles.foot} aria-label="模型评语">
@@ -314,7 +377,7 @@ export function ModelDetail() {
         </section>
       ) : null}
 
-      {editOpen ? (
+      {editOpen && rankings ? (
         <ScoreDialog open model={scoreModel} rankings={rankings} onClose={() => setEditOpen(false)} onSaved={refreshAll} />
       ) : null}
     </div>

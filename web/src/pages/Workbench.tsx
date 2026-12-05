@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, useBlocker, useNavigate } from "react-router-dom";
-import { api, errorMessage } from "../api/client";
+import { Link, useBlocker, useNavigate, useSearchParams } from "react-router-dom";
+import { ApiError, api, errorMessage } from "../api/client";
 import type { RankingModel } from "../api/types";
 import { Button } from "../components/Button";
 import { useConfirm } from "../components/Confirm";
+import { EditionModelsDialog } from "../components/EditionModelsDialog";
+import { EditionSwitcher } from "../components/EditionSwitcher";
 import { Icon } from "../components/Icons";
 import { ModelDialog } from "../components/ModelDialog";
 import { PageHeading } from "../components/PageHeading";
@@ -41,13 +43,19 @@ function nextDirection(key: string, current: SortState): SortDir {
 
 export function Workbench() {
   useDocumentTitle("评分工作台");
-  const { data, loading, error, reload } = useAsyncData((signal) => api.rankings(true, signal), []);
+  const [params, setParams] = useSearchParams();
+  const editionParam = params.get("edition")?.trim() || undefined;
+  const { data, loading, error, reload } = useAsyncData(
+    (signal) => api.rankings(true, signal, editionParam),
+    [editionParam],
+  );
   const session = useSession();
   const navigate = useNavigate();
   const confirm = useConfirm();
   const toast = useToast();
   const [scoreTarget, setScoreTarget] = useState<RankingModel | null>(null);
   const [modelOpen, setModelOpen] = useState(false);
+  const [editionModelsOpen, setEditionModelsOpen] = useState(false);
   const [sort, setSort] = useState<SortState>(INITIAL_SORT);
   const [editing, setEditing] = useState(false);
   const [axisMode, setAxisMode] = useState(false);
@@ -67,6 +75,8 @@ export function Workbench() {
     };
   }, []);
 
+  const activeEditionSlug = data?.edition?.slug ?? editionParam;
+  const editionQuery = activeEditionSlug ? `?edition=${encodeURIComponent(activeEditionSlug)}` : "";
   const dimensions = data?.dimensions ?? [];
   const models = data?.models ?? [];
   const weightDimensions = useMemo(() => dimensions.filter((dimension) => dimension.weight > 0), [dimensions]);
@@ -76,8 +86,30 @@ export function Workbench() {
   const plan = useMemo(() => collectQuickEdit(draft, baseline, dimensions), [draft, baseline, dimensions]);
 
   const scored = models.filter((model) => model.scoredCount > 0).length;
-  const canQuickEdit = Boolean(data && models.length > 0 && dimensions.length > 0);
+  const canQuickEdit = Boolean(data?.edition && models.length > 0 && dimensions.length > 0);
   const dirty = editing && plan.pendingCount > 0;
+
+  const selectEdition = async (nextSlug: string) => {
+    if (nextSlug === activeEditionSlug || saving) return;
+    if (dirty) {
+      const ok = await confirm({
+        title: "切换期次并放弃未保存修改？",
+        body: `快捷编辑还有 ${plan.pendingCount} 项修改尚未保存，切期后将丢失。`,
+        confirmLabel: "切换并放弃",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    setEditing(false);
+    setAxisMode(false);
+    setDraft({});
+    setBaseline({});
+    setSaveError("");
+    setSavedCount(0);
+    const next = new URLSearchParams(params);
+    next.set("edition", nextSlug);
+    setParams(next);
+  };
 
   const refreshAll = () => {
     reload();
@@ -208,26 +240,55 @@ export function Workbench() {
   if ((loading && !data) || session.loading) {
     content = <PageLoading label="正在加载工作台" />;
   } else if (error) {
-    content = <ErrorState error={error} onRetry={reload} />;
+    if (error instanceof ApiError && error.status === 404 && editionParam) {
+      content = (
+        <EmptyState title="期次不存在" text="请切换到已有期次继续评分。">
+          <Button
+            variant="primary"
+            onClick={() => {
+              const next = new URLSearchParams(params);
+              next.delete("edition");
+              setParams(next);
+            }}
+          >
+            回到默认期次
+          </Button>
+        </EmptyState>
+      );
+    } else {
+      content = <ErrorState error={error} onRetry={reload} />;
+    }
+  } else if (data && data.edition == null) {
+    content = (
+      <EmptyState title="尚未创建期次" text="先在设置中创建第一个榜单期次，再配置维度与参评模型。">
+        <Button variant="primary" onClick={() => navigate("/settings?tab=editions")}>
+          前往期次设置
+        </Button>
+      </EmptyState>
+    );
   } else if (data && dimensions.length === 0) {
-    const activeSessionDimensions = session.dimensions.filter((dimension) => !dimension.archivedAt);
-    const onlyText = activeSessionDimensions.some((dimension) => dimension.textMode);
     content = (
       <EmptyState
-        title={onlyText ? "暂无参与评分的数值维度" : "尚未创建维度"}
-        text={onlyText ? "文字维度在模型评分弹窗中填写，不进入数值评分表。" : "评分需要维度与权重，先在设置中创建维度。"}
+        title="暂无参与评分的数值维度"
+        text="本期尚未配置数值维度，在设置中新增或恢复维度后即可开始评分。"
       >
-        <Button variant="primary" onClick={() => navigate("/settings?tab=dimensions")}>
+        <Button
+          variant="primary"
+          onClick={() =>
+            navigate(`/settings?tab=dimensions${activeEditionSlug ? `&edition=${encodeURIComponent(activeEditionSlug)}` : ""}`)
+          }
+        >
           前往维度设置
         </Button>
       </EmptyState>
     );
   } else if (models.length === 0) {
     content = (
-      <EmptyState title="尚无模型" text="创建模型后即可开始录入评分。">
-        <Button variant="primary" onClick={() => setModelOpen(true)}>
-          新增模型
+      <EmptyState title="本期尚无参评模型" text="从全局模型库加入已有模型，或直接新建模型进入本期。">
+        <Button variant="primary" onClick={() => setEditionModelsOpen(true)}>
+          选择本期模型
         </Button>
+        <Button onClick={() => setModelOpen(true)}>新增模型</Button>
       </EmptyState>
     );
   } else {
@@ -259,7 +320,7 @@ export function Workbench() {
                         type="button"
                         className={styles.axisEntryBtn}
                         aria-label={`进入 ${dimension.name} 轴评分`}
-                        onClick={() => navigate(`/workbench/dimensions/${dimension.id}`)}
+                        onClick={() => navigate(`/workbench/dimensions/${dimension.id}${editionQuery}`)}
                       >
                         <span className={styles.axisEntryLabel}>
                           <Icon name="arrowRight" size={11} className={styles.axisEntryArrow} />
@@ -310,7 +371,7 @@ export function Workbench() {
               return (
                 <tr key={model.slug} className={`${styles.row} ${model.hidden ? styles.hiddenRow : ""}`}>
                   <td className={`${styles.td} ${styles.modelCell}`}>
-                    <Link to={`/models/${model.slug}`} className={styles.modelName}>
+                    <Link to={`/models/${model.slug}${editionQuery}`} className={styles.modelName}>
                       {model.name}
                     </Link>
                     <span className={styles.vendor}>{model.vendor || "—"}</span>
@@ -404,18 +465,36 @@ export function Workbench() {
 
       <div className={styles.toolbar}>
         <div className={styles.toolbarStart}>
+          <EditionSwitcher
+            editions={session.editions}
+            value={activeEditionSlug}
+            onChange={(slug) => void selectEdition(slug)}
+            showStatusTags
+            disabled={saving}
+          />
           {editing ? (
             <span className={styles.modeLabel}>快捷编辑 / 保存后刷新排行</span>
           ) : axisMode ? (
             <span className={styles.modeLabel}>轴评分 / 选择维度列进入标尺</span>
           ) : (
-            <Button onClick={() => navigate("/settings?tab=dimensions")}>
+            <Button
+              onClick={() =>
+                navigate(
+                  `/settings?tab=dimensions${activeEditionSlug ? `&edition=${encodeURIComponent(activeEditionSlug)}` : ""}`,
+                )
+              }
+            >
               <Icon name="settings" size={14} />
               维度设置
             </Button>
           )}
         </div>
         <div className={styles.toolbarActions}>
+          {!editing && data?.edition ? (
+            <Button onClick={() => setEditionModelsOpen(true)}>
+              本期模型
+            </Button>
+          ) : null}
           {canQuickEdit ? (
             <>
               <Button
@@ -439,7 +518,7 @@ export function Workbench() {
               </Button>
             </>
           ) : null}
-          {!editing ? (
+          {!editing && data?.edition ? (
             <Button variant="primary" onClick={() => setModelOpen(true)}>
               <Icon name="plus" size={14} />
               新增模型
@@ -453,7 +532,24 @@ export function Workbench() {
       {scoreTarget && data && !editing ? (
         <ScoreDialog open model={scoreTarget} rankings={data} onClose={() => setScoreTarget(null)} onSaved={refreshAll} />
       ) : null}
-      {modelOpen && !editing ? <ModelDialog open models={models} onClose={() => setModelOpen(false)} onSaved={refreshAll} /> : null}
+      {modelOpen && !editing ? (
+        <ModelDialog
+          open
+          models={models}
+          editionSlug={activeEditionSlug}
+          onClose={() => setModelOpen(false)}
+          onSaved={refreshAll}
+        />
+      ) : null}
+      {editionModelsOpen && data?.edition && !editing ? (
+        <EditionModelsDialog
+          open
+          editionSlug={data.edition.slug}
+          editionName={data.edition.name}
+          onClose={() => setEditionModelsOpen(false)}
+          onSaved={refreshAll}
+        />
+      ) : null}
       </div>
 
       {editing ? (

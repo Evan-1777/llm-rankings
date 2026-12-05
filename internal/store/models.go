@@ -7,15 +7,15 @@ import (
 	"time"
 )
 
-// Model is a model profile. Notes are private to the administrator; commentary
-// is public only when CommentaryPublic is set.
+// Model is a global model profile. Notes are private to the administrator;
+// commentary is public only when CommentaryPublic is set. Visibility within a
+// specific edition lives in edition_models.
 type Model struct {
 	ID               int64
 	Slug             string
 	Name             string
 	Vendor           string
 	Notes            string
-	Hidden           bool
 	ArchivedAt       *time.Time
 	Commentary       string
 	CommentaryPublic bool
@@ -24,23 +24,26 @@ type Model struct {
 	UpdatedAt        time.Time
 }
 
-// ModelSummary adds stored score totals and scoreable-dimension completeness
-// for management lists. ScoreCount includes archived dimensions; ScoredDimensions
-// only counts enabled, positively weighted dimensions the model has not skipped.
+// ModelSummary adds edition participation counts and stored score totals for
+// edition and global management lists. ScoreCount includes archived dimensions;
+// ScoredDimensions only counts enabled, positively weighted dimensions the model
+// has not skipped in the relevant scope.
 type ModelSummary struct {
 	Model
+	Hidden           bool
+	EditionCount     int
 	ScoreCount       int
 	ScoredDimensions int
 }
 
 // modelColumns is the shared SELECT and Scan order for every model read.
-const modelColumns = "id, slug, name, vendor, notes, hidden, archived_at, commentary, commentary_public, commentary_at, created_at, updated_at"
+const modelColumns = "id, slug, name, vendor, notes, archived_at, commentary, commentary_public, commentary_at, created_at, updated_at"
 
 func scanModel(row rowScanner) (Model, error) {
 	var m Model
 	var archived sql.NullString
 	var created, updated string
-	if err := row.Scan(&m.ID, &m.Slug, &m.Name, &m.Vendor, &m.Notes, &m.Hidden, &archived, &m.Commentary, &m.CommentaryPublic, &m.CommentaryAt, &created, &updated); err != nil {
+	if err := row.Scan(&m.ID, &m.Slug, &m.Name, &m.Vendor, &m.Notes, &archived, &m.Commentary, &m.CommentaryPublic, &m.CommentaryAt, &created, &updated); err != nil {
 		return m, err
 	}
 	var err error
@@ -56,20 +59,24 @@ func scanModel(row rowScanner) (Model, error) {
 	return m, nil
 }
 
-// ListModels returns models ordered by name, excluding archived rows by default.
-func (s *Store) ListModels(ctx context.Context, includeArchived bool) ([]ModelSummary, error) {
-	query := `SELECT m.id, m.slug, m.name, m.vendor, m.notes, m.hidden, m.archived_at, m.commentary, m.commentary_public, m.commentary_at, m.created_at, m.updated_at,
+// ListModelsForEdition returns unarchived models participating in editionID ordered
+// by name, with per-edition Hidden state and edition-scoped score counts.
+func (s *Store) ListModelsForEdition(ctx context.Context, editionID int64) ([]ModelSummary, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT m.id, m.slug, m.name, m.vendor, m.notes, em.hidden, m.archived_at, m.commentary, m.commentary_public, m.commentary_at, m.created_at, m.updated_at,
 		COUNT(sc.model_id),
-		COUNT(CASE WHEN d.archived_at IS NULL AND d.weight > 0
-			AND NOT EXISTS (SELECT 1 FROM score_skips sk WHERE sk.model_id = m.id AND sk.dimension_id = d.id) THEN 1 END)
-		FROM models m
-		LEFT JOIN scores sc ON sc.model_id = m.id
-		LEFT JOIN dimensions d ON d.id = sc.dimension_id`
-	if !includeArchived {
-		query += ` WHERE m.archived_at IS NULL`
-	}
-	query += ` GROUP BY m.id ORDER BY m.name COLLATE NOCASE, m.slug`
-	rows, err := s.db.QueryContext(ctx, query)
+		COUNT(CASE WHEN sc.archived_at IS NULL AND sc.weight > 0
+			AND NOT EXISTS (SELECT 1 FROM score_skips sk WHERE sk.model_id = m.id AND sk.dimension_id = sc.dimension_id) THEN 1 END)
+		FROM edition_models em
+		JOIN models m ON m.id = em.model_id
+		LEFT JOIN (
+			SELECT s.model_id, s.dimension_id, d.archived_at, d.weight
+			FROM scores s
+			JOIN dimensions d ON d.id = s.dimension_id
+			WHERE d.edition_id = ?
+		) sc ON sc.model_id = m.id
+		WHERE em.edition_id = ? AND m.archived_at IS NULL
+		GROUP BY m.id
+		ORDER BY m.name COLLATE NOCASE, m.slug`, editionID, editionID)
 	if err != nil {
 		return nil, err
 	}
@@ -81,6 +88,46 @@ func (s *Store) ListModels(ctx context.Context, includeArchived bool) ([]ModelSu
 		var archived sql.NullString
 		var created, updated string
 		if err := rows.Scan(&m.ID, &m.Slug, &m.Name, &m.Vendor, &m.Notes, &m.Hidden, &archived, &m.Commentary, &m.CommentaryPublic, &m.CommentaryAt, &created, &updated, &m.ScoreCount, &m.ScoredDimensions); err != nil {
+			return nil, err
+		}
+		var err error
+		if m.ArchivedAt, err = stampOrNil(archived); err != nil {
+			return nil, err
+		}
+		if m.CreatedAt, err = parseStamp(created); err != nil {
+			return nil, err
+		}
+		if m.UpdatedAt, err = parseStamp(updated); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// ListGlobalModels returns all global models ordered by name with edition participation
+// counts and global score counts, optionally including archived models.
+func (s *Store) ListGlobalModels(ctx context.Context, includeArchived bool) ([]ModelSummary, error) {
+	query := `SELECT m.id, m.slug, m.name, m.vendor, m.notes, m.archived_at, m.commentary, m.commentary_public, m.commentary_at, m.created_at, m.updated_at,
+		(SELECT COUNT(*) FROM edition_models em WHERE em.model_id = m.id) AS edition_count,
+		(SELECT COUNT(*) FROM scores sc WHERE sc.model_id = m.id) AS score_count
+		FROM models m`
+	if !includeArchived {
+		query += ` WHERE m.archived_at IS NULL`
+	}
+	query += ` ORDER BY m.name COLLATE NOCASE, m.slug`
+	rows, err := s.db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []ModelSummary
+	for rows.Next() {
+		var m ModelSummary
+		var archived sql.NullString
+		var created, updated string
+		if err := rows.Scan(&m.ID, &m.Slug, &m.Name, &m.Vendor, &m.Notes, &archived, &m.Commentary, &m.CommentaryPublic, &m.CommentaryAt, &created, &updated, &m.EditionCount, &m.ScoreCount); err != nil {
 			return nil, err
 		}
 		var err error
@@ -117,10 +164,16 @@ func (s *Store) modelByID(ctx context.Context, id int64) (Model, error) {
 	return m, err
 }
 
-// CreateModel inserts a model profile.
-func (s *Store) CreateModel(ctx context.Context, slug, name, vendor, notes string) (Model, error) {
+// CreateModel inserts a global model profile and optionally joins it to editionID.
+func (s *Store) CreateModel(ctx context.Context, slug, name, vendor, notes string, editionID *int64) (Model, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Model{}, err
+	}
+	defer tx.Rollback()
+
 	now := nowStamp()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO models (slug, name, vendor, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+	res, err := tx.ExecContext(ctx, `INSERT INTO models (slug, name, vendor, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
 		slug, name, vendor, notes, now, now)
 	if err != nil {
 		if isUnique(err) {
@@ -128,25 +181,40 @@ func (s *Store) CreateModel(ctx context.Context, slug, name, vendor, notes strin
 		}
 		return Model{}, err
 	}
-	return s.ModelBySlug(ctx, slug)
+	modelID, err := res.LastInsertId()
+	if err != nil {
+		return Model{}, err
+	}
+	if editionID != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO edition_models (edition_id, model_id, hidden, created_at, updated_at) VALUES (?, ?, 0, ?, ?)`,
+			*editionID, modelID, now, now); err != nil {
+			if isForeignKey(err) {
+				return Model{}, ErrNotFound
+			}
+			return Model{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return Model{}, err
+	}
+	return s.modelByID(ctx, modelID)
 }
 
-// ModelUpdate carries every mutable model field in one write.
+// ModelUpdate carries every mutable global model field in one write.
 type ModelUpdate struct {
 	Name             string
 	Vendor           string
 	Notes            string
-	Hidden           bool
 	Commentary       string
 	CommentaryPublic bool
 	CommentaryAt     string
 }
 
-// UpdateModel writes every mutable model field in one statement. Slugs are
+// UpdateModel writes every mutable global model field in one statement. Slugs are
 // immutable; callers merge partial patches with the current row first.
 func (s *Store) UpdateModel(ctx context.Context, id int64, update ModelUpdate) (Model, error) {
-	res, err := s.db.ExecContext(ctx, `UPDATE models SET name = ?, vendor = ?, notes = ?, hidden = ?, commentary = ?, commentary_public = ?, commentary_at = ?, updated_at = ? WHERE id = ?`,
-		update.Name, update.Vendor, update.Notes, update.Hidden, update.Commentary, update.CommentaryPublic, update.CommentaryAt, nowStamp(), id)
+	res, err := s.db.ExecContext(ctx, `UPDATE models SET name = ?, vendor = ?, notes = ?, commentary = ?, commentary_public = ?, commentary_at = ?, updated_at = ? WHERE id = ?`,
+		update.Name, update.Vendor, update.Notes, update.Commentary, update.CommentaryPublic, update.CommentaryAt, nowStamp(), id)
 	if err != nil {
 		return Model{}, err
 	}
