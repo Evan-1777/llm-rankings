@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, errorMessage } from "../api/client";
 import type { Edition, ImputationMode } from "../api/types";
-import { defaultEditionImputation, editionImputation } from "../domain/ranking";
+import { defaultEditionImputation, editionImputation, formatPolicyPercent } from "../domain/ranking";
 import { slugFromName } from "../lib/format";
 import { Button } from "./Button";
 import { Dialog, DialogHeader } from "./Dialog";
@@ -27,6 +27,27 @@ function parsePercentInput(raw: string): { value: number | null; error?: string 
   return { value: parsed };
 }
 
+function describePolicyHint(side: "skip" | "unrated", mode: ImputationMode, rawPercent: string): string {
+  if (mode === "exclude") {
+    return side === "skip"
+      ? "跳过维度不计入该模型的综合总分权重分母。"
+      : "仅按已测与已跳过维度计算总分，未评分维度不占权重。";
+  }
+  const parsed = parsePercentInput(rawPercent);
+  if (parsed.value == null) return "请输入 0–100 之间的有效比例。";
+  const pctText = formatPolicyPercent(parsed.value);
+  if (mode === "median_pct") {
+    if (parsed.value === 0) return "取同维度有效评分最低分（0% 分位数）。";
+    if (parsed.value === 50) return "取同维度有效评分标准中位数（50% 分位数）。";
+    if (parsed.value === 60) return "取同维度有效评分第 60 百分位（兼容默认 P60 口径）。";
+    if (parsed.value === 100) return "取同维度有效评分最高分（100% 分位数）。";
+    return `按第 ${pctText} 百分位在同维度有效评分样本区间内取值。`;
+  }
+  return parsed.value === 100
+    ? "同维度有效评分算术平均数 × 100%（完整均值无折扣填充）。"
+    : `同维度有效评分算术平均数 × ${pctText}%（按均值打折填充）。`;
+}
+
 export function EditionDialog({ open, edition = null, onClose, onSaved }: EditionDialogProps) {
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -36,6 +57,8 @@ export function EditionDialog({ open, edition = null, onClose, onSaved }: Editio
   const [unratedPolicy, setUnratedPolicy] = useState<ImputationMode>("exclude");
   const [unratedPercent, setUnratedPercent] = useState("0");
   const [slugTouched, setSlugTouched] = useState(false);
+  const [skipPercentTouched, setSkipPercentTouched] = useState(false);
+  const [unratedPercentTouched, setUnratedPercentTouched] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saveError, setSaveError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -52,6 +75,8 @@ export function EditionDialog({ open, edition = null, onClose, onSaved }: Editio
     setUnratedPolicy(policy.unratedPolicy);
     setUnratedPercent(String(policy.unratedPercent));
     setSlugTouched(Boolean(edition));
+    setSkipPercentTouched(false);
+    setUnratedPercentTouched(false);
     setErrors({});
     setSaveError("");
   }, [open, edition]);
@@ -87,18 +112,14 @@ export function EditionDialog({ open, edition = null, onClose, onSaved }: Editio
   const handlePolicyChange = (
     side: "skip" | "unrated",
     nextMode: ImputationMode,
-    currentMode: ImputationMode,
-    currentRaw: string,
+    touched: boolean,
     setMode: (mode: ImputationMode) => void,
     setRaw: (val: string) => void,
     fieldKey: "skipPercent" | "unratedPercent",
   ) => {
     setMode(nextMode);
-    if (nextMode !== "exclude" && currentMode === "exclude") {
-      const trimmed = currentRaw.trim();
-      if (!trimmed || Number(trimmed) === 0) {
-        setRaw(side === "skip" ? "60" : "50");
-      }
+    if (!touched && nextMode !== "exclude") {
+      setRaw(nextMode === "mean_pct" ? "100" : side === "skip" ? "60" : "50");
     }
     if (errors[fieldKey]) {
       setErrors((prev) => {
@@ -210,8 +231,7 @@ export function EditionDialog({ open, edition = null, onClose, onSaved }: Editio
                       handlePolicyChange(
                         "skip",
                         event.target.value as ImputationMode,
-                        skipPolicy,
-                        skipPercent,
+                        skipPercentTouched,
                         setSkipPolicy,
                         setSkipPercent,
                         "skipPercent",
@@ -219,7 +239,7 @@ export function EditionDialog({ open, edition = null, onClose, onSaved }: Editio
                     }
                   >
                     <option value="exclude">不计入</option>
-                    <option value="median_pct">中位数比例</option>
+                    <option value="median_pct">分位数</option>
                     <option value="mean_pct">平均数比例</option>
                   </select>
                   {skipPolicy !== "exclude" ? (
@@ -235,7 +255,10 @@ export function EditionDialog({ open, edition = null, onClose, onSaved }: Editio
                         value={skipPercent}
                         aria-label="Skip 折算比例（0–100）"
                         aria-invalid={Boolean(errors.skipPercent)}
-                        onChange={(event) => setSkipPercent(event.target.value)}
+                        onChange={(event) => {
+                          setSkipPercentTouched(true);
+                          setSkipPercent(event.target.value);
+                        }}
                       />
                       <span className={styles.policyPercentSuffix} aria-hidden="true">
                         %
@@ -243,6 +266,7 @@ export function EditionDialog({ open, edition = null, onClose, onSaved }: Editio
                     </div>
                   ) : null}
                 </div>
+                <p className={styles.policyHint}>{describePolicyHint("skip", skipPolicy, skipPercent)}</p>
                 {errors.skipPolicy || errors.skipPercent ? (
                   <p className={ui.error} role="alert">
                     {errors.skipPolicy ?? errors.skipPercent}
@@ -264,8 +288,7 @@ export function EditionDialog({ open, edition = null, onClose, onSaved }: Editio
                       handlePolicyChange(
                         "unrated",
                         event.target.value as ImputationMode,
-                        unratedPolicy,
-                        unratedPercent,
+                        unratedPercentTouched,
                         setUnratedPolicy,
                         setUnratedPercent,
                         "unratedPercent",
@@ -273,7 +296,7 @@ export function EditionDialog({ open, edition = null, onClose, onSaved }: Editio
                     }
                   >
                     <option value="exclude">不计入</option>
-                    <option value="median_pct">中位数比例</option>
+                    <option value="median_pct">分位数</option>
                     <option value="mean_pct">平均数比例</option>
                   </select>
                   {unratedPolicy !== "exclude" ? (
@@ -289,7 +312,10 @@ export function EditionDialog({ open, edition = null, onClose, onSaved }: Editio
                         value={unratedPercent}
                         aria-label="未评分折算比例（0–100）"
                         aria-invalid={Boolean(errors.unratedPercent)}
-                        onChange={(event) => setUnratedPercent(event.target.value)}
+                        onChange={(event) => {
+                          setUnratedPercentTouched(true);
+                          setUnratedPercent(event.target.value);
+                        }}
                       />
                       <span className={styles.policyPercentSuffix} aria-hidden="true">
                         %
@@ -297,6 +323,7 @@ export function EditionDialog({ open, edition = null, onClose, onSaved }: Editio
                     </div>
                   ) : null}
                 </div>
+                <p className={styles.policyHint}>{describePolicyHint("unrated", unratedPolicy, unratedPercent)}</p>
                 {errors.unratedPolicy || errors.unratedPercent ? (
                   <p className={ui.error} role="alert">
                     {errors.unratedPolicy ?? errors.unratedPercent}

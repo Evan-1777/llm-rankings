@@ -283,18 +283,34 @@ test("live preview aligns EffectiveBaselines, 60% skipMedian and hidden exclusio
   ];
   let { state } = createAxisState(models, 1);
   // Raise m1 to 25 (overrides baseline to 25). Active dim-1 non-skipped scores: [6, 8, 25] -> converted [24, 32, 100].
-  // Standard median = 32 -> 60% = 19.2.
+  // 60th percentile P60 = sorted[floor(3*6/10)] = sorted[1] = 32 -> m3 afterScore = (32 + 80) / 2 = 56.
   const updated = updateNodeScore(state, "m1", 25, metaOf(models));
   assert.equal(updated.ok, true);
   if (updated.ok) state = updated.state;
 
   const preview = previewDimensionImpact(models, dims, 1, state);
   assert.equal(preview.effectiveBaselineMax, 25);
-  assert.equal(preview.skipMedian, 19.2);
+  assert.equal(preview.skipMedian, 32);
   assert.equal(preview.bySlug.hid.afterRank, null);
-  assert.equal(preview.bySlug.m3.afterScore, (19.2 + 80) / 2);
+  assert.equal(preview.bySlug.m3.afterScore, 56);
   assert.equal(preview.bySlug.m1.afterRank, 1);
   assert.equal(preview.rows[preview.rows.length - 1].slug, "hid");
+
+  const preview50 = previewDimensionImpact(models, dims, 1, state, {
+    skipPolicy: "median_pct",
+    skipPercent: 50,
+    unratedPolicy: "exclude",
+    unratedPercent: 0,
+  });
+  assert.equal(preview50.skipMedian, 32);
+  const previewMean100 = previewDimensionImpact(models, dims, 1, state, {
+    skipPolicy: "mean_pct",
+    skipPercent: 100,
+    unratedPolicy: "exclude",
+    unratedPercent: 0,
+  });
+  assert.equal(previewMean100.skipMedian, 52);
+  assert.equal(previewMean100.bySlug.m3.afterScore, 66);
 
   // Also test exclude skip + 50% mean unrated policy driving an initially unrated model once rated.
   const dimsUnrated: RankingDimension[] = [

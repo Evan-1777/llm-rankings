@@ -486,16 +486,35 @@ test("group sort keys order by group value and keep hidden rows last", () => {
 });
 
 test("imputation helpers, anti-pollution and group sorting work across policies", () => {
-  // Standard median (odd/even) and arithmetic mean.
-  assert.equal(computeImputedValue([10, 40, 20], "median_pct", 60), 12);
-  assert.equal(computeImputedValue([10, 40, 20, 30], "median_pct", 50), 12.5);
+  // Four-anchor percentile interpolation across 0 / 50 / 60 / 100 and monotonic intermediates.
+  assert.equal(computeImputedValue([65, 80, 95], "median_pct", 0), 65);
+  assert.equal(computeImputedValue([65, 80, 95], "median_pct", 25), 72.5);
+  assert.equal(computeImputedValue([65, 80, 95], "median_pct", 50), 80);
+  assert.equal(computeImputedValue([65, 80, 95], "median_pct", 60), 80);
+  assert.equal(computeImputedValue([65, 80, 95], "median_pct", 80), 87.5);
+  assert.equal(computeImputedValue([65, 80, 95], "median_pct", 100), 95);
+  assert.equal(computeImputedValue([65, 80, 95], "median_pct", -10), 65);
+  assert.equal(computeImputedValue([65, 80, 95], "median_pct", 150), 95);
+
+  assert.equal(computeImputedValue([10, 20, 40, 90], "median_pct", 0), 10);
+  assert.equal(computeImputedValue([10, 20, 40, 90], "median_pct", 50), 30);
+  assert.equal(computeImputedValue([10, 20, 40, 90], "median_pct", 60), 40);
+  assert.equal(computeImputedValue([10, 20, 40, 90], "median_pct", 100), 90);
+  assert.equal(computeImputedValue([100], "median_pct", 60), 100);
+
+  assert.equal(computeImputedValue([10, 20, 30], "mean_pct", 100), 20);
   assert.equal(computeImputedValue([10, 20, 30], "mean_pct", 80), 16);
   assert.equal(computeImputedValue([10, 20], "exclude", 60), null);
   assert.equal(computeImputedValue([], "mean_pct", 50), 0);
 
+  assert.equal(formatSkipRefLabel({ skipPolicy: "median_pct", skipPercent: 60 }), "Skip 60% 分位");
   assert.equal(formatSkipRefLabel({ skipPolicy: "mean_pct", skipPercent: 75 }), "Skip 75% 均数");
   assert.equal(formatSkipRefLabel({ skipPolicy: "exclude", skipPercent: 0 }), "Skip 不计入");
-  assert.equal(formatEditionPolicySummary(defaultEditionImputation()), "Skip 60% 中位数 · 未评分 不计入");
+  assert.equal(formatEditionPolicySummary(defaultEditionImputation()), "Skip 60% 分位数 · 未评分 不计入");
+  assert.equal(
+    formatEditionPolicySummary({ skipPolicy: "mean_pct", skipPercent: 100, unratedPolicy: "median_pct", unratedPercent: 50 }),
+    "Skip 100% 平均数 · 未评分 50% 分位数",
+  );
 
   // Anti-pollution: unparticipating or zero-weight-only models always stay unrated even when unratedValue != null.
   const dims: Dimension[] = [
@@ -537,5 +556,45 @@ test("imputation helpers, anti-pollution and group sorting work across policies"
   );
   assert.equal(fullPreview.score, 80); // dim 1 excluded, dim 2 rated 8 -> 80
   assert.equal(fullPreview.rank, 1);
+
+  const percentilePreview = previewRanking(
+    [
+      row("p1", 65, 1, { "1": 6.5, "2": 6.5 }),
+      row("p2", 80, 2, { "1": 8, "2": 8 }),
+      row("p3", 95, 3, { "1": 9.5, "2": 9.5 }),
+      { ...row("ps", null, null, { "2": 8 }), skips: [1] },
+      { ...row("pu", null, null, { "1": 8 }) },
+    ],
+    [
+      { id: 1, name: "Reasoning", weight: 50, baselineMax: 10 },
+      { id: 2, name: "Coding", weight: 50, baselineMax: 10 },
+    ],
+    "pu",
+    { 1: 8 },
+    undefined,
+    [],
+    { skipPolicy: "median_pct", skipPercent: 60, unratedPolicy: "median_pct", unratedPercent: 50 },
+  );
+  // dim 2 unskipped/rated values: [6.5, 8, 8, 9.5] -> converted [65, 80, 80, 95], 50% median = 80; pu = (80 + 80) / 2 = 80.
+  assert.equal(percentilePreview.score, 80);
+
+  const unratedMeanPreview = previewRanking(
+    [
+      row("p1", 60, 1, { "1": 6, "2": 6 }),
+      row("p2", 100, 2, { "1": 10, "2": 10 }),
+      { ...row("pu", null, null, { "1": 8 }) },
+    ],
+    [
+      { id: 1, name: "Reasoning", weight: 50, baselineMax: 10 },
+      { id: 2, name: "Coding", weight: 50, baselineMax: 10 },
+    ],
+    "pu",
+    { 1: 8 },
+    undefined,
+    [],
+    { skipPolicy: "exclude", skipPercent: 0, unratedPolicy: "mean_pct", unratedPercent: 80 },
+  );
+  // dim 2 mean = 80 * 80% = 64 -> pu = (80 + 64) / 2 = 72.
+  assert.equal(unratedMeanPreview.score, 72);
 });
 

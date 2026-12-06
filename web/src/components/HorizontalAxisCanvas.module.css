@@ -228,10 +228,57 @@
 .nodeName {
   min-width: 0;
   flex: 1;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  text-align: left;
+  font-weight: 500;
+}
+
+.nodeNameFull,
+.nodeNameHead {
+  min-width: 0;
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
+  white-space: pre;
+}
+
+.nodeNameTail {
+  flex: 0 0 auto;
+  white-space: pre;
+}
+
+.nodeCallout {
+  position: absolute;
+  z-index: 14;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 4px 8px;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1.3;
+  pointer-events: none;
+}
+
+.nodeCalloutSelected {
+  border-color: var(--signal);
+}
+
+.nodeCalloutName {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.nodeCalloutScore {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
 }
 
 .nodeTag {

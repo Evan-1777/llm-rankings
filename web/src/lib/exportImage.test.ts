@@ -296,4 +296,16 @@ test("export draws dynamic edition imputation summary and excludes unparticipati
   assert.ok(drawn.some((item) => item.text.includes("Skip 75% 平均数 · 未评分 50% 平均数")));
   // ghost is unparticipating so group cell renders dash instead of 40.0
   assert.ok(!drawn.some((item) => item.text === "40.0"));
+
+  const { canvas: medCanvas, drawn: medDrawn } = recorder();
+  renderExportCanvas(
+    medCanvas,
+    {
+      ...rankings,
+      edition: { ...TEST_EDITION, skipPolicy: "median_pct", skipPercent: 60, unratedPolicy: "median_pct", unratedPercent: 50 },
+    },
+    ACTUAL,
+    new Date("2026-11-12T00:00:00Z"),
+  );
+  assert.ok(medDrawn.some((item) => item.text.includes("Skip 60% 分位数 · 未评分 50% 分位数")));
 });

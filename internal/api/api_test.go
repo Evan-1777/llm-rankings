@@ -1843,7 +1843,7 @@ func TestPerEditionImputationPolicyIsolationCopyAndExport(t *testing.T) {
 	seedEdition("v1")
 	seedEdition("v2")
 
-	// v1: d2 skipMedian=60, unratedValue=null; Beta = (0.6*60 + 0.4*60) = 60.
+	// v1: d2 single-candidate P60 skipMedian=100, unratedValue=null; Beta = (0.6*60 + 0.4*100) = 76.
 	code, body1, _ := e.do(t, e.anon, http.MethodGet, "/api/rankings?edition=v1", nil, nil)
 	if code != http.StatusOK || !strings.Contains(string(body1), `"unratedValue":null`) {
 		t.Fatalf("v1 rankings = %d %s", code, body1)
@@ -1870,8 +1870,8 @@ func TestPerEditionImputationPolicyIsolationCopyAndExport(t *testing.T) {
 		t.Fatalf("missing %s", slug)
 		return 0, false, nil
 	}
-	if s1, ok1, _ := findRow(r1, "b"); !ok1 || math.Abs(s1-60) > 1e-6 {
-		t.Fatalf("v1 beta = %v, want 60", s1)
+	if s1, ok1, _ := findRow(r1, "b"); !ok1 || math.Abs(s1-76) > 1e-6 {
+		t.Fatalf("v1 beta = %v, want 76", s1)
 	}
 	if s2, ok2, _ := findRow(r2, "b"); !ok2 || math.Abs(s2-68) > 1e-6 {
 		t.Fatalf("v2 beta = %v, want 68", s2)

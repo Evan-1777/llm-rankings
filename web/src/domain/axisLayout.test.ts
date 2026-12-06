@@ -9,7 +9,10 @@ import {
   formatConvertedPercent,
   layoutHorizontalAxis,
   layoutStackPercentages,
+  measureAxisChipWidth,
   pickAxisTicks,
+  splitAxisChipName,
+  computeChipCalloutBox,
 } from "./axisLayout.ts";
 
 test("snapAxisScore snaps to 0.1 or 0.5 with floor clamp and tiedSlugs", () => {
@@ -210,4 +213,140 @@ test("layoutStackPercentages enforces zero overlap, pure centering for regulars 
       assert.ok(gap >= 6 - 1e-6);
     }
   }
+});
+
+test("measureAxisChipWidth and splitAxisChipName size short, suffix-rich, and ultra-long names", () => {
+  const short = measureAxisChipWidth({ name: "o3", scoreText: "85.4" });
+  assert.equal(short.truncated, false);
+  assert.equal(short.width, 76);
+
+  const claude = measureAxisChipWidth({ name: "Claude 3.7 Sonnet (Thinking)", scoreText: "100.0" });
+  const gemini = measureAxisChipWidth({ name: "Gemini 2.5 Pro Preview 05-06", scoreText: "94.2", scorePad: 10 });
+  assert.equal(claude.truncated, false);
+  assert.equal(gemini.truncated, false);
+  assert.ok(claude.width > short.width && claude.width <= 256);
+  assert.ok(gemini.width > short.width && gemini.width <= 256);
+
+  const longName = "OpenAI o3-pro Experimental High Reasoning Internal Snapshot (2026-06-Preview)";
+  const ultra = measureAxisChipWidth({ name: longName, scoreText: "100.0" });
+  assert.equal(ultra.width, 256);
+  assert.equal(ultra.truncated, true);
+
+  const parts = splitAxisChipName(longName);
+  assert.equal(parts.head + parts.tail, longName);
+  assert.ok(parts.tail.includes("Preview)"));
+});
+
+test("layoutHorizontalAxis keeps variable-width chips non-overlapping and clamped within edgePad", () => {
+  const names: Record<string, string> = {
+    o3: "o3",
+    claude: "Claude 3.7 Sonnet (Thinking)",
+    gemini: "Gemini 2.5 Pro Preview 05-06",
+    ultraMin: "Extremely Long Boundary Model Name Variant Alpha (2026-06)",
+    ultraMax: "Extremely Long Boundary Model Name Variant Omega (2026-06)",
+  };
+  const scores: Record<string, number> = {
+    ultraMin: 0,
+    o3: 8.4,
+    claude: 8.5,
+    gemini: 8.5,
+    ultraMax: 10,
+  };
+  const widthsBySlug = Object.fromEntries(
+    Object.entries(names).map(([slug, name]) => [
+      slug,
+      measureAxisChipWidth({ name, scoreText: scores[slug].toFixed(1) }).width,
+    ]),
+  );
+  const layout = layoutHorizontalAxis({
+    order: ["ultraMin", "o3", "claude", "gemini", "ultraMax"],
+    scores,
+    viewMin: 0,
+    viewMax: 10,
+    plotWidth: 720,
+    minGapX: 8,
+    padX: 72,
+    edgePad: 8,
+    widthsBySlug,
+  });
+
+  const minItem = layout.items.find((item) => item.slug === "ultraMin");
+  const maxItem = layout.items.find((item) => item.slug === "ultraMax");
+  assert.ok(minItem && maxItem);
+  assert.ok(minItem.left >= 8);
+  assert.ok(maxItem.left + maxItem.width <= 720 - 8);
+  assert.ok(minItem.x >= minItem.left && minItem.x <= minItem.left + minItem.width);
+  assert.ok(maxItem.x >= maxItem.left && maxItem.x <= maxItem.left + maxItem.width);
+
+  for (let i = 0; i < layout.items.length; i += 1) {
+    for (let j = i + 1; j < layout.items.length; j += 1) {
+      const a = layout.items[i];
+      const b = layout.items[j];
+      if (a.lane !== b.lane) continue;
+      assert.ok(
+        a.left + a.width + 8 <= b.left + 1e-6 || b.left + b.width + 8 <= a.left + 1e-6,
+        `variable-width overlap on lane ${a.lane}: ${a.slug} vs ${b.slug}`,
+      );
+    }
+  }
+});
+
+test("computeChipCalloutBox chooses safe vertical side and viewport-clamped anchor", () => {
+  // Top lane opens below so card head / ref labels remain unobstructed.
+  const topLane = computeChipCalloutBox({
+    itemLeft: 180,
+    itemWidth: 160,
+    chipTop: 46,
+    tagHeight: 28,
+    totalHeight: 184,
+    plotWidth: 720,
+    scrollLeft: 0,
+    viewportWidth: 720,
+    minTopForAbove: 72,
+  });
+  assert.equal(topLane.verticalSide, "below");
+
+  // Two-lane axis bottom lane opens above so main axis / pct band / ruler stay clear.
+  const twoLaneLow = computeChipCalloutBox({
+    itemLeft: 180,
+    itemWidth: 160,
+    chipTop: 80,
+    tagHeight: 28,
+    totalHeight: 184,
+    plotWidth: 720,
+    scrollLeft: 0,
+    viewportWidth: 720,
+    minTopForAbove: 72,
+  });
+  assert.equal(twoLaneLow.verticalSide, "above");
+
+  // Rankings view 2-lane bottom row (top=62 >= 56) also opens above.
+  const rankingsLow = computeChipCalloutBox({
+    itemLeft: 200,
+    itemWidth: 140,
+    chipTop: 62,
+    tagHeight: 28,
+    totalHeight: 136,
+    plotWidth: 720,
+    scrollLeft: 0,
+    viewportWidth: 720,
+    minTopForAbove: 56,
+  });
+  assert.equal(rankingsLow.verticalSide, "above");
+
+  // Narrow 390px viewport scrolled right keeps callout inside [scrollLeft+8, scrollLeft+viewportWidth-8].
+  const narrowRight = computeChipCalloutBox({
+    itemLeft: 456,
+    itemWidth: 256,
+    chipTop: 80,
+    tagHeight: 28,
+    totalHeight: 184,
+    plotWidth: 720,
+    scrollLeft: 330,
+    viewportWidth: 390,
+    minTopForAbove: 72,
+  });
+  assert.equal(narrowRight.anchorSide, "right");
+  assert.ok(narrowRight.anchorX <= 712);
+  assert.ok(narrowRight.anchorX - narrowRight.maxWidth >= narrowRight.safeMinX - 1e-6);
 });

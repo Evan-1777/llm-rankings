@@ -3,11 +3,14 @@ import { Link } from "react-router-dom";
 import type { RankingDimension, RankingModel } from "../api/types";
 import {
   computeAutoDomain,
+  computeChipCalloutBox,
   computeDenseClusterRange,
   layoutHorizontalAxis,
+  measureAxisChipWidth,
   pickAxisTicks,
   pixelXToScore,
   scoreToPixelX,
+  splitAxisChipName,
   type AxisDomain,
 } from "../domain/axisLayout";
 import { buildRankingsAxes, type RankingsAxisSpec } from "../domain/rankingsAxis";
@@ -35,10 +38,9 @@ export interface RankingsAxisViewProps {
   onOpenScore?: (model: RankingModel) => void;
 }
 
-const LABEL_WIDTH = 128;
 const MIN_GAP_X = 8;
 const PAD_X = 72;
-const TOP_MARGIN = 22;
+const TOP_MARGIN = 28;
 const LANE_HEIGHT = 34;
 const TAG_HEIGHT = 28;
 const STEM_BASE_GAP = 14;
@@ -95,8 +97,11 @@ function RankingsAxisCard({
   onOpenDetail,
 }: AxisCardProps) {
   const stageRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const brushRef = useRef<BrushState | null>(null);
   const [plotWidth, setPlotWidth] = useState(960);
+  const [scrollViewport, setScrollViewport] = useState({ left: 0, width: 960 });
+  const [focusedSlug, setFocusedSlug] = useState<string | null>(null);
   const [customDomain, setCustomDomain] = useState<AxisDomain | null>(null);
   const [brush, setBrush] = useState<BrushState | null>(null);
 
@@ -126,15 +131,24 @@ function RankingsAxisCard({
 
   useLayoutEffect(() => {
     const stage = stageRef.current;
+    const scroller = scrollRef.current;
     if (!stage) return;
     const measure = () => {
       const next = Math.max(720, Math.round(stage.clientWidth));
       setPlotWidth((curr) => (Math.abs(curr - next) <= 1 ? curr : next));
+      if (scroller) {
+        const left = Math.round(scroller.scrollLeft);
+        const width = Math.round(scroller.clientWidth);
+        setScrollViewport((curr) =>
+          Math.abs(curr.left - left) <= 1 && Math.abs(curr.width - width) <= 1 ? curr : { left, width },
+        );
+      }
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(stage);
+    if (scroller) observer.observe(scroller);
     return () => observer.disconnect();
   }, []);
 
@@ -182,6 +196,23 @@ function RankingsAxisCard({
     setCustomDomain(clampDomain(nextMin, nextMax, axis.maxCap));
   };
 
+  const { widthsBySlug, truncatedBySlug } = useMemo(() => {
+    const widths: Record<string, number> = {};
+    const truncated: Record<string, boolean> = {};
+    for (const slug of axis.order) {
+      const point = axis.pointsBySlug[slug];
+      if (!point) continue;
+      const measured = measureAxisChipWidth({
+        name: point.name,
+        scoreText: point.displayLabel,
+        scorePad: 10,
+      });
+      widths[slug] = measured.width;
+      truncated[slug] = measured.truncated;
+    }
+    return { widthsBySlug: widths, truncatedBySlug: truncated };
+  }, [axis.order, axis.pointsBySlug]);
+
   const layout = useMemo(
     () =>
       layoutHorizontalAxis({
@@ -190,12 +221,13 @@ function RankingsAxisCard({
         viewMin: viewDomain.min,
         viewMax: viewDomain.max,
         plotWidth,
-        labelWidth: LABEL_WIDTH,
+        widthsBySlug,
         minGapX: MIN_GAP_X,
         padX: PAD_X,
+        edgePad: 8,
         precision: axis.precision,
       }),
-    [axis.coordsBySlug, axis.order, axis.precision, plotWidth, viewDomain.max, viewDomain.min],
+    [axis.coordsBySlug, axis.order, axis.precision, plotWidth, viewDomain.max, viewDomain.min, widthsBySlug],
   );
 
   const ticks = useMemo(() => pickAxisTicks(viewDomain.min, viewDomain.max, 9), [viewDomain.max, viewDomain.min]);
@@ -203,6 +235,26 @@ function RankingsAxisCard({
   const axisY = TOP_MARGIN + laneRows * LANE_HEIGHT + STEM_BASE_GAP;
   const totalHeight = axisY + RULER_HEIGHT;
   const tagTopForLane = (lane: number) => axisY - STEM_BASE_GAP - (lane + 1) * LANE_HEIGHT + 6;
+
+  const activeCalloutSlug =
+    hoveredSlug ?? focusedSlug ?? (lockedSlug != null && truncatedBySlug[lockedSlug] ? lockedSlug : null);
+  const calloutLayoutItem = activeCalloutSlug
+    ? layout.items.find((item) => item.slug === activeCalloutSlug) ?? null
+    : null;
+  const calloutPoint = calloutLayoutItem ? axis.pointsBySlug[calloutLayoutItem.slug] ?? null : null;
+  const calloutBox = calloutLayoutItem
+    ? computeChipCalloutBox({
+        itemLeft: calloutLayoutItem.left,
+        itemWidth: calloutLayoutItem.width,
+        chipTop: tagTopForLane(calloutLayoutItem.lane),
+        tagHeight: TAG_HEIGHT,
+        totalHeight,
+        plotWidth,
+        scrollLeft: scrollViewport.left,
+        viewportWidth: scrollViewport.width,
+        minTopForAbove: 64,
+      })
+    : null;
 
   const focusMatchesCluster =
     denseCluster != null &&
@@ -337,7 +389,17 @@ function RankingsAxisCard({
         </div>
       </header>
 
-      <div className={styles.canvasScroll}>
+      <div
+        ref={scrollRef}
+        className={styles.canvasScroll}
+        onScroll={(event) => {
+          const el = event.currentTarget;
+          setScrollViewport({
+            left: Math.round(el.scrollLeft),
+            width: Math.round(el.clientWidth),
+          });
+        }}
+      >
         <div ref={stageRef} className={styles.plotStage} style={{ height: totalHeight }}>
           <svg
             className={styles.svgLayer}
@@ -494,9 +556,31 @@ function RankingsAxisCard({
                   }}
                   onMouseEnter={() => onHoverSlug(item.slug)}
                   onMouseLeave={() => onHoverSlug(hoveredSlug === item.slug ? null : hoveredSlug)}
+                  onFocus={(event) => {
+                    if (event.currentTarget.matches(":focus-visible")) {
+                      setFocusedSlug(item.slug);
+                    }
+                  }}
+                  onBlur={() => setFocusedSlug((curr) => (curr === item.slug ? null : curr))}
                   onClick={() => onToggleLock(item.slug)}
                 >
-                  <span className={styles.nodeName}>{point.name}</span>
+                  <span className={styles.nodeName}>
+                    {truncatedBySlug[item.slug] ? (
+                      (() => {
+                        const parts = splitAxisChipName(point.name);
+                        return parts.tail ? (
+                          <>
+                            <span className={styles.nodeNameHead}>{parts.head}</span>
+                            <span className={styles.nodeNameTail}>{parts.tail}</span>
+                          </>
+                        ) : (
+                          <span className={styles.nodeNameFull}>{point.name}</span>
+                        );
+                      })()
+                    ) : (
+                      <span className={styles.nodeNameFull}>{point.name}</span>
+                    )}
+                  </span>
                   <span
                     className={`${styles.nodeScore} ${point.tone ? styles.nodeScoreTone : ""}`}
                     style={scoreStyle}
@@ -506,6 +590,23 @@ function RankingsAxisCard({
                 </button>
               );
             })}
+
+            {calloutLayoutItem && calloutPoint && calloutBox ? (
+              <div
+                className={`${styles.nodeCallout} ${lockedSlug === calloutLayoutItem.slug ? styles.nodeCalloutLocked : ""}`}
+                style={{
+                  ...(calloutBox.anchorSide === "left"
+                    ? { left: calloutBox.anchorX }
+                    : { right: Math.max(8, plotWidth - calloutBox.anchorX) }),
+                  top: calloutBox.anchorY,
+                  transform: calloutBox.verticalSide === "above" ? "translateY(-100%)" : undefined,
+                  maxWidth: calloutBox.maxWidth,
+                }}
+              >
+                <span className={styles.nodeCalloutName}>{calloutPoint.name}</span>
+                <span className={styles.nodeCalloutScore}>{calloutPoint.displayLabel}</span>
+              </div>
+            ) : null}
           </div>
         </div>
       </div>

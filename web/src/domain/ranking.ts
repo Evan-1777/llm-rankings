@@ -51,27 +51,48 @@ export function editionImputation(edition?: Partial<EditionImputation> | null): 
   };
 }
 
-/** Standard median (mean of middle pair for even count) or arithmetic mean scaled by percent/100. */
+function percentileValue(sorted: number[], percent: number): number {
+  const n = sorted.length;
+  if (n === 0) return 0;
+  if (!Number.isFinite(percent)) return sorted[0];
+  const pct = Math.max(0, Math.min(100, percent));
+  if (n === 1 || pct <= 0) return sorted[0];
+  if (pct >= 100) return sorted[n - 1];
+  const pos50 = (n - 1) / 2;
+  const pos60 = Math.floor((n * 6) / 10);
+  const pos100 = n - 1;
+  const pos =
+    pct <= 50
+      ? (pct / 50) * pos50
+      : pct <= 60
+        ? pos50 + ((pct - 50) / 10) * (pos60 - pos50)
+        : pos60 + ((pct - 60) / 40) * (pos100 - pos60);
+  const lo = Math.floor(pos);
+  if (lo >= n - 1) return sorted[n - 1];
+  const frac = pos - lo;
+  return sorted[lo] + frac * (sorted[lo + 1] - sorted[lo]);
+}
+
+/** Monotonic four-anchor percentile interpolation or arithmetic mean scaled by percent/100. */
 export function computeImputedValue(
   convertedValues: number[],
   mode: ImputationMode,
   percent: number,
 ): number | null {
   if (mode === "exclude") return null;
-  if (!Number.isFinite(percent) || percent < 0) return 0;
+  if (!Number.isFinite(percent)) return 0;
   const valid = convertedValues.filter((value) => Number.isFinite(value) && value >= 0);
   if (valid.length === 0) return 0;
-  let base = 0;
+  const clampedPct = Math.max(0, Math.min(100, percent));
+  let result = 0;
   if (mode === "median_pct") {
     const sorted = [...valid].sort((a, b) => a - b);
-    const mid = Math.floor(sorted.length / 2);
-    base = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    result = percentileValue(sorted, clampedPct);
   } else {
     let sum = 0;
     for (const value of valid) sum += value;
-    base = sum / valid.length;
+    result = (sum / valid.length) * (clampedPct / 100);
   }
-  const result = base * (percent / 100);
   return Number.isFinite(result) ? result : 0;
 }
 
@@ -83,7 +104,7 @@ export function formatPolicyPercent(percent: number): string {
 
 export function formatImputationRule(mode: ImputationMode, percent: number, compact = false): string {
   if (mode === "exclude") return "不计入";
-  if (mode === "median_pct") return `${formatPolicyPercent(percent)}% ${compact ? "中位" : "中位数"}`;
+  if (mode === "median_pct") return `${formatPolicyPercent(percent)}% ${compact ? "分位" : "分位数"}`;
   return `${formatPolicyPercent(percent)}% ${compact ? "均数" : "平均数"}`;
 }
 

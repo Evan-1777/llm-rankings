@@ -44,6 +44,153 @@ export interface HorizontalAxisLayout {
   innerWidth: number;
 }
 
+export interface AxisChipWidthResult {
+  width: number;
+  truncated: boolean;
+}
+
+export interface AxisChipNameParts {
+  head: string;
+  tail: string;
+}
+
+export interface ChipCalloutBox {
+  verticalSide: "above" | "below";
+  anchorSide: "left" | "right";
+  anchorX: number;
+  anchorY: number;
+  maxWidth: number;
+  safeMinX: number;
+  safeMaxX: number;
+}
+
+function estimateAxisNameWidth(name: string): number {
+  let width = 0;
+  for (const ch of name) {
+    if (/[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef\u3000-\u303f]/.test(ch)) {
+      width += 12.5;
+    } else if (/[ilIj1.,:;!|()[\]{}\-–—'·/\s]/.test(ch)) {
+      width += 4.5;
+    } else if (/[MW@%#&]/.test(ch)) {
+      width += 9.5;
+    } else if (/[A-Z]/.test(ch)) {
+      width += 8;
+    } else {
+      width += 6.1;
+    }
+  }
+  return width;
+}
+
+/** Estimates chip width in pixels from text composition and clamps to [minWidth, maxWidth]. */
+export function measureAxisChipWidth({
+  name,
+  scoreText,
+  badgeCount = 0,
+  scorePad = 0,
+  minWidth = 76,
+  maxWidth = 256,
+}: {
+  name: string;
+  scoreText: string;
+  badgeCount?: number;
+  scorePad?: number;
+  minWidth?: number;
+  maxWidth?: number;
+}): AxisChipWidthResult {
+  const scoreWidth = scoreText.length * 7.2 + scorePad;
+  const chromeWidth = 28 + (badgeCount > 0 ? badgeCount * 20 : 0);
+  const rawWidth = Math.ceil(estimateAxisNameWidth(name) + scoreWidth + chromeWidth);
+  return {
+    width: Math.max(minWidth, Math.min(maxWidth, rawWidth)),
+    truncated: rawWidth > maxWidth,
+  };
+}
+
+/** Splits overly long model names into head + preserved suffix so CSS can elide only the middle. */
+export function splitAxisChipName(name: string, tailLength = 12): AxisChipNameParts {
+  const chars = Array.from(name);
+  const safeTail = Math.max(4, Math.round(tailLength));
+  if (chars.length <= safeTail + 4) {
+    return { head: name, tail: "" };
+  }
+  const splitIndex = chars.length - safeTail;
+  return {
+    head: chars.slice(0, splitIndex).join(""),
+    tail: chars.slice(splitIndex).join(""),
+  };
+}
+
+/** Computes a clipped-safe anchor box for hover/focus/locked callout overlays inside the scroll viewport. */
+export function computeChipCalloutBox({
+  itemLeft,
+  itemWidth,
+  chipTop,
+  tagHeight,
+  totalHeight,
+  plotWidth,
+  scrollLeft,
+  viewportWidth,
+  minTopForAbove,
+  edgePad = 8,
+  gap = 6,
+  minAboveSpace = 32,
+  maxCalloutWidth = 360,
+}: {
+  itemLeft: number;
+  itemWidth: number;
+  chipTop: number;
+  tagHeight: number;
+  totalHeight: number;
+  plotWidth: number;
+  scrollLeft: number;
+  viewportWidth: number;
+  minTopForAbove: number;
+  edgePad?: number;
+  gap?: number;
+  minAboveSpace?: number;
+  maxCalloutWidth?: number;
+}): ChipCalloutBox {
+  const aboveSpace = chipTop - gap;
+  const belowSpace = totalHeight - (chipTop + tagHeight + gap);
+  const preferAbove = chipTop >= minTopForAbove && (aboveSpace >= minAboveSpace || aboveSpace >= belowSpace);
+  const verticalSide: "above" | "below" = preferAbove ? "above" : "below";
+  const anchorY = verticalSide === "above" ? chipTop - gap : chipTop + tagHeight + gap;
+
+  const visibleRight = viewportWidth > 0 ? scrollLeft + viewportWidth : plotWidth;
+  const safeMinX = Math.max(edgePad, scrollLeft + edgePad);
+  const rawMaxX = Math.min(plotWidth - edgePad, visibleRight - edgePad);
+  const safeMaxX = Math.max(safeMinX + 120, rawMaxX);
+  const visibleMid = (safeMinX + safeMaxX) / 2;
+  const centerX = itemLeft + itemWidth / 2;
+
+  if (centerX <= visibleMid) {
+    const anchorX = Math.max(safeMinX, Math.min(Math.max(safeMinX, safeMaxX - 160), itemLeft));
+    const available = Math.max(120, safeMaxX - anchorX);
+    return {
+      verticalSide,
+      anchorSide: "left",
+      anchorX,
+      anchorY,
+      maxWidth: Math.min(maxCalloutWidth, available),
+      safeMinX,
+      safeMaxX,
+    };
+  }
+
+  const anchorX = Math.min(safeMaxX, Math.max(Math.min(safeMaxX, safeMinX + 160), itemLeft + itemWidth));
+  const available = Math.max(120, anchorX - safeMinX);
+  return {
+    verticalSide,
+    anchorSide: "right",
+    anchorX,
+    anchorY,
+    maxWidth: Math.min(maxCalloutWidth, available),
+    safeMinX,
+    safeMaxX,
+  };
+}
+
 function toSteps(value: number, precision: number): number {
   return Math.round(value * precision + (value >= 0 ? 1e-9 : -1e-9));
 }
@@ -359,8 +506,10 @@ export function layoutHorizontalAxis({
   viewMax,
   plotWidth,
   labelWidth = 128,
+  widthsBySlug,
   minGapX = 8,
   padX = 72,
+  edgePad = 8,
   precision = 10,
 }: {
   order: string[];
@@ -369,8 +518,10 @@ export function layoutHorizontalAxis({
   viewMax: number;
   plotWidth: number;
   labelWidth?: number;
+  widthsBySlug?: Record<string, number>;
   minGapX?: number;
   padX?: number;
+  edgePad?: number;
   precision?: number;
 }): HorizontalAxisLayout {
   const innerWidth = Math.max(40, plotWidth - padX * 2);
@@ -412,10 +563,13 @@ export function layoutHorizontalAxis({
 
   for (const cluster of clusters) {
     const x = scoreToPixelX(cluster.score, viewMin, viewMax, plotWidth, padX);
-    const boxLeft = x - labelWidth / 2;
-    const occLeft = boxLeft - minGapX / 2;
-    const occRight = boxLeft + labelWidth + minGapX / 2;
     const stackSize = cluster.slugs.length;
+    const memberWidths = cluster.slugs.map((slug) => widthsBySlug?.[slug] ?? labelWidth);
+    const memberLefts = memberWidths.map((width) => {
+      const idealLeft = x - width / 2;
+      const maxLeft = Math.max(edgePad, plotWidth - edgePad - width);
+      return Math.max(edgePad, Math.min(maxLeft, idealLeft));
+    });
 
     let baseLane = 0;
     while (true) {
@@ -423,6 +577,8 @@ export function layoutHorizontalAxis({
       for (let offset = 0; offset < stackSize; offset += 1) {
         const laneBoxes = lanes[baseLane + offset];
         if (!laneBoxes) continue;
+        const occLeft = memberLefts[offset] - minGapX / 2;
+        const occRight = memberLefts[offset] + memberWidths[offset] + minGapX / 2;
         if (laneBoxes.some((box) => !(box.right <= occLeft || box.left >= occRight))) {
           fits = false;
           break;
@@ -435,7 +591,10 @@ export function layoutHorizontalAxis({
     for (let offset = 0; offset < stackSize; offset += 1) {
       const laneIndex = baseLane + offset;
       if (!lanes[laneIndex]) lanes[laneIndex] = [];
-      lanes[laneIndex].push({ left: occLeft, right: occRight });
+      lanes[laneIndex].push({
+        left: memberLefts[offset] - minGapX / 2,
+        right: memberLefts[offset] + memberWidths[offset] + minGapX / 2,
+      });
     }
 
     cluster.slugs.forEach((slug, stackIndex) => {
@@ -443,8 +602,8 @@ export function layoutHorizontalAxis({
         slug,
         score: cluster.score,
         x,
-        left: boxLeft,
-        width: labelWidth,
+        left: memberLefts[stackIndex],
+        width: memberWidths[stackIndex],
         lane: baseLane + stackIndex,
         stackIndex,
         stackSize,

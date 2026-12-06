@@ -48,7 +48,7 @@ type ImputationPolicy struct {
 	Percent float64
 }
 
-// DefaultSkipPolicy returns the legacy default skip policy (60% of standard median).
+// DefaultSkipPolicy returns the legacy default skip policy (60th percentile, matching legacy P60).
 func DefaultSkipPolicy() ImputationPolicy {
 	return ImputationPolicy{Mode: ImputeMedianPct, Percent: 60}
 }
@@ -256,8 +256,9 @@ func Compute(in Input) Result {
 	}
 }
 
-// imputedValues resolves per-dimension imputed values using standard median or
-// arithmetic mean multiplied by policy.Percent / 100 over valid unskipped ratings.
+// imputedValues resolves per-dimension imputed values using monotonic four-anchor
+// percentile interpolation (ImputeMedianPct) or arithmetic mean multiplied by
+// policy.Percent / 100 (ImputeMeanPct) over valid unskipped ratings.
 // Returns an empty map when policy.Mode is ImputeExclude.
 func imputedValues(dimensions []Dimension, models []Model, scores []Score, skips map[int64]map[int64]bool, baselines map[int64]float64, policy ImputationPolicy) map[int64]float64 {
 	if policy.Mode == ImputeExclude {
@@ -276,7 +277,6 @@ func imputedValues(dimensions []Dimension, models []Model, scores []Score, skips
 	}
 
 	out := make(map[int64]float64, len(dimensions))
-	factor := policy.Percent / 100
 	for _, d := range dimensions {
 		vals := ratings[d.ID]
 		if len(vals) == 0 {
@@ -292,30 +292,61 @@ func imputedValues(dimensions []Dimension, models []Model, scores []Score, skips
 				converted = append(converted, 0)
 			}
 		}
-		var base float64
+		var imputed float64
 		switch policy.Mode {
 		case ImputeMedianPct:
 			sort.Float64s(converted)
-			n := len(converted)
-			if n%2 == 1 {
-				base = converted[n/2]
-			} else {
-				base = (converted[n/2-1] + converted[n/2]) / 2
-			}
+			imputed = percentileValue(converted, policy.Percent)
 		case ImputeMeanPct:
 			sum := 0.0
 			for _, v := range converted {
 				sum += v
 			}
-			base = sum / float64(len(converted))
+			imputed = (sum / float64(len(converted))) * (policy.Percent / 100)
 		}
-		imputed := base * factor
 		if math.IsNaN(imputed) || math.IsInf(imputed, 0) {
 			imputed = 0
 		}
 		out[d.ID] = imputed
 	}
 	return out
+}
+
+// percentileValue interpolates monotonically across four percentile anchors on
+// ascending values: 0% -> min, 50% -> standard median, 60% -> sorted[(n*6)/10]
+// (preserving legacy P60), and 100% -> max.
+func percentileValue(sorted []float64, pct float64) float64 {
+	n := len(sorted)
+	if n == 0 {
+		return 0
+	}
+	if math.IsNaN(pct) {
+		return sorted[0]
+	}
+	if n == 1 || pct <= 0 {
+		return sorted[0]
+	}
+	if pct >= 100 {
+		return sorted[n-1]
+	}
+	pos50 := float64(n-1) / 2
+	pos60 := float64((n * 6) / 10)
+	pos100 := float64(n - 1)
+	var pos float64
+	switch {
+	case pct <= 50:
+		pos = (pct / 50) * pos50
+	case pct <= 60:
+		pos = pos50 + ((pct-50)/10)*(pos60-pos50)
+	default:
+		pos = pos60 + ((pct-60)/40)*(pos100-pos60)
+	}
+	lo := int(math.Floor(pos))
+	if lo >= n-1 {
+		return sorted[n-1]
+	}
+	frac := pos - float64(lo)
+	return sorted[lo] + frac*(sorted[lo+1]-sorted[lo])
 }
 
 // skipIndex groups skips by model for the composite loop.

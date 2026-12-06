@@ -99,6 +99,13 @@
   color: var(--ink-2);
 }
 
+.policyHint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+
 @media (max-width: 760px) {
   .footHint {
     display: none;
