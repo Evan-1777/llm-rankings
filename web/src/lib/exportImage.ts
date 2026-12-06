@@ -20,17 +20,20 @@ import {
 } from "./scoreEmphasis.ts";
 
 /** Rendered at twice the layout size so the PNG stays sharp on retina screens. */
-const DENSITY = 2;
+export const EXPORT_DENSITY = 2;
 
 const PAD = 24;
 
 /** Design tokens copied from global.css so the image matches the board. */
-const TOKENS = {
+export const EXPORT_TOKENS = {
   paper: "#f2efe6",
+  surface: "#f8f5ed",
   ink: "#14130f",
+  ink2: "#3f3b33",
   ink3: "#6b665a",
   rule: "#d3ccbc",
   signal: "#b92a20",
+  signalSoft: "#f4e3df",
   scoreLow: "#e89a8b",
   scoreLowRule: "#8f1c14",
   scoreHigh: "#9fcbd2",
@@ -124,8 +127,8 @@ function channels(hex: string): number[] {
  */
 export function toneFill(direction: "low" | "high", strength: number): string {
   const alpha = Math.round(strength * 100) / 100;
-  const tone = channels(direction === "low" ? TOKENS.scoreLow : TOKENS.scoreHigh);
-  const paper = channels(TOKENS.paper);
+  const tone = channels(direction === "low" ? EXPORT_TOKENS.scoreLow : EXPORT_TOKENS.scoreHigh);
+  const paper = channels(EXPORT_TOKENS.paper);
   const mixed = tone.map((channel, index) => Math.round(paper[index] + (channel - paper[index]) * alpha));
   return `rgb(${mixed[0]}, ${mixed[1]}, ${mixed[2]})`;
 }
@@ -141,7 +144,7 @@ function drawValue(
   text: string,
   tone: ScoreTone | null,
 ): void {
-  ctx.font = `${VALUE_BOX.fontSize}px ${TOKENS.mono}`;
+  ctx.font = `${VALUE_BOX.fontSize}px ${EXPORT_TOKENS.mono}`;
   const width = ctx.measureText(text).width;
   const rightEdge = column.x + column.width - VALUE_BOX.textInset;
   const left = rightEdge - width;
@@ -152,10 +155,10 @@ function drawValue(
     ctx.fillStyle = toneFill(tone.direction, tone.strength);
     ctx.fillRect(rightEdge + VALUE_BOX.padX - boxWidth, boxTop, boxWidth, VALUE_BOX.height);
   }
-  ctx.fillStyle = TOKENS.ink;
+  ctx.fillStyle = EXPORT_TOKENS.ink;
   ctx.fillText(text, left, y);
   if (tone) {
-    ctx.fillStyle = tone.direction === "low" ? TOKENS.scoreLowRule : TOKENS.scoreHighRule;
+    ctx.fillStyle = tone.direction === "low" ? EXPORT_TOKENS.scoreLowRule : EXPORT_TOKENS.scoreHighRule;
     ctx.fillRect(left, y + 4, width, 2);
   }
 }
@@ -174,29 +177,29 @@ export function renderExportCanvas(
   const toneOf = (value: number | null | undefined, range: ScoreRange | null) =>
     display.emphasis ? scoreEmphasisTone(value, range) : null;
   const height = layout.headerHeight + 52 + rows.length * layout.rowHeight + 44;
-  canvas.width = layout.width * DENSITY;
-  canvas.height = height * DENSITY;
+  canvas.width = layout.width * EXPORT_DENSITY;
+  canvas.height = height * EXPORT_DENSITY;
   canvas.style.width = `${layout.width}px`;
   canvas.style.height = `${height}px`;
 
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("当前浏览器不支持画布导出");
-  ctx.setTransform(DENSITY, 0, 0, DENSITY, 0, 0);
+  ctx.setTransform(EXPORT_DENSITY, 0, 0, EXPORT_DENSITY, 0, 0);
 
-  ctx.fillStyle = TOKENS.paper;
+  ctx.fillStyle = EXPORT_TOKENS.paper;
   ctx.fillRect(0, 0, layout.width, height);
 
-  ctx.fillStyle = TOKENS.ink;
-  ctx.font = `700 30px ${TOKENS.sans}`;
+  ctx.fillStyle = EXPORT_TOKENS.ink;
+  ctx.font = `700 30px ${EXPORT_TOKENS.sans}`;
   ctx.fillText(`LLM Rank · ${rankings.edition?.name ?? "综合排行"}`, PAD, 52);
-  ctx.fillStyle = TOKENS.ink3;
-  ctx.font = `12px ${TOKENS.mono}`;
+  ctx.fillStyle = EXPORT_TOKENS.ink3;
+  ctx.font = `12px ${EXPORT_TOKENS.mono}`;
   const groupCount = layout.columns.filter((column) => column.kind === "group").length;
   const info = `${rows.length} 个模型 · ${rankings.dimensions.length} 个维度 · ${groupCount} 个维度组 · ${formatEditionPolicySummary(rankings.edition)}`;
   ctx.fillText(display.emphasis ? `${info} · 低分红 → 高分蓝` : info, PAD, 78);
 
   const headRule = layout.headerHeight;
-  ctx.strokeStyle = TOKENS.ink;
+  ctx.strokeStyle = EXPORT_TOKENS.ink;
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(0, headRule);
@@ -204,9 +207,9 @@ export function renderExportCanvas(
   ctx.stroke();
 
   const right = (column: ExportColumn) => column.x + column.width - VALUE_BOX.textInset;
-  ctx.font = `10px ${TOKENS.mono}`;
+  ctx.font = `10px ${EXPORT_TOKENS.mono}`;
   for (const column of layout.columns) {
-    ctx.fillStyle = TOKENS.ink;
+    ctx.fillStyle = EXPORT_TOKENS.ink;
     // The composite header names the active percentage mode, like the board's.
     const label = column.kind === "score" ? displayScoreLabel(display, column.label, "综合强度", "综合占比") : column.label;
     // Numeric headers share the right anchor of the values below them.
@@ -223,19 +226,19 @@ export function renderExportCanvas(
     // The board marks rank 1, not the first row; an unranked board marks nothing.
     const top = model.rank === 1;
     if (top) {
-      ctx.fillStyle = TOKENS.signal;
+      ctx.fillStyle = EXPORT_TOKENS.signal;
       ctx.fillRect(PAD - 8, y - 14, 3, 18);
     }
     for (const column of layout.columns) {
       if (column.kind === "rank") {
-        ctx.fillStyle = top ? TOKENS.signal : TOKENS.ink;
-        ctx.font = `13px ${TOKENS.mono}`;
+        ctx.fillStyle = top ? EXPORT_TOKENS.signal : EXPORT_TOKENS.ink;
+        ctx.font = `13px ${EXPORT_TOKENS.mono}`;
         ctx.fillText(model.rank == null ? "—" : String(model.rank).padStart(2, "0"), column.x, y);
         continue;
       }
       if (column.kind === "model") {
-        ctx.fillStyle = TOKENS.ink;
-        ctx.font = `14px ${TOKENS.sans}`;
+        ctx.fillStyle = EXPORT_TOKENS.ink;
+        ctx.font = `14px ${EXPORT_TOKENS.sans}`;
         ctx.fillText(model.name, column.x, y);
         continue;
       }
@@ -253,8 +256,8 @@ export function renderExportCanvas(
       }
       if (column.kind === "dimension" && column.dimension) {
         if (model.skips.includes(column.dimension.id)) {
-          ctx.fillStyle = TOKENS.ink3;
-          ctx.font = `11px ${TOKENS.mono}`;
+          ctx.fillStyle = EXPORT_TOKENS.ink3;
+          ctx.font = `11px ${EXPORT_TOKENS.mono}`;
           ctx.fillText("Skip", right(column) - ctx.measureText("Skip").width, y);
           continue;
         }
@@ -263,20 +266,20 @@ export function renderExportCanvas(
         drawValue(ctx, column, y, formatDisplayScore(value, display, cell?.range, cell?.max, formatDimension), toneOf(value, cell?.range ?? null));
       }
     }
-    ctx.strokeStyle = TOKENS.rule;
+    ctx.strokeStyle = EXPORT_TOKENS.rule;
     ctx.beginPath();
     ctx.moveTo(0, y + 14);
     ctx.lineTo(layout.width, y + 14);
     ctx.stroke();
   });
 
-  ctx.strokeStyle = TOKENS.ink;
+  ctx.strokeStyle = EXPORT_TOKENS.ink;
   ctx.beginPath();
   ctx.moveTo(0, height - 40);
   ctx.lineTo(layout.width, height - 40);
   ctx.stroke();
-  ctx.fillStyle = TOKENS.ink3;
-  ctx.font = `10px ${TOKENS.mono}`;
+  ctx.fillStyle = EXPORT_TOKENS.ink3;
+  ctx.font = `10px ${EXPORT_TOKENS.mono}`;
   ctx.fillText(
     `导出时间 ${now.toISOString().slice(0, 10)} · ${displayScoreLabel(display, "加权平均", "相对强度", "最高分占比")}`,
     PAD,
@@ -284,18 +287,26 @@ export function renderExportCanvas(
   );
 }
 
-/** Renders the board and hands the PNG to the browser as a download. */
-export async function downloadRankingsImage(rankings: Rankings, display: ExportDisplay, now = new Date()): Promise<void> {
-  const canvas = document.createElement("canvas");
-  renderExportCanvas(canvas, rankings, display, now);
+/** Triggers a browser PNG download for any rendered canvas. */
+export async function downloadCanvasAsPng(canvas: HTMLCanvasElement, filename: string): Promise<void> {
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
   if (!blob) throw new Error("图片生成失败");
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = `llm-rank-${rankings.edition?.slug ?? "board"}-${now.toISOString().slice(0, 10)}.png`;
+  anchor.download = filename;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
   URL.revokeObjectURL(url);
+}
+
+/** Renders the board and hands the PNG to the browser as a download. */
+export async function downloadRankingsImage(rankings: Rankings, display: ExportDisplay, now = new Date()): Promise<void> {
+  const canvas = document.createElement("canvas");
+  renderExportCanvas(canvas, rankings, display, now);
+  await downloadCanvasAsPng(
+    canvas,
+    `llm-rank-${rankings.edition?.slug ?? "board"}-${now.toISOString().slice(0, 10)}.png`,
+  );
 }

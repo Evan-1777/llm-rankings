@@ -199,7 +199,7 @@ function toTenths(value: number): number {
   return toSteps(value, 10);
 }
 
-function fromTenths(tenths: number): number {
+export function fromTenths(tenths: number): number {
   return Math.round(tenths) / 10;
 }
 

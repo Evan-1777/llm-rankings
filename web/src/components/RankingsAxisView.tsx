@@ -32,10 +32,14 @@ export interface RankingsAxisViewProps {
   authenticated: boolean;
   compareSlugs: string[];
   focusedAxisKey: string | null;
+  lockedSlug: string | null;
+  exporting?: boolean;
+  onLockedSlugChange: (slug: string | null) => void;
   onFocusAxisChange: (axisKey: string | null) => void;
   onToggleCompare: (slug: string) => void;
   onOpenDetail: (target: DetailTarget) => void;
   onOpenScore?: (model: RankingModel) => void;
+  onExportModel?: (slug: string) => void;
 }
 
 const MIN_GAP_X = 8;
@@ -281,7 +285,7 @@ function RankingsAxisCard({
             <span className={styles.groupSwatch} style={{ background: axis.groupColor }} aria-hidden="true" />
           ) : null}
           <h3 className={styles.cardTitle}>{axis.title}</h3>
-          <span className={styles.cardSub}>{axis.subtitle}</span>
+          {axis.subtitle ? <span className={styles.cardSub}>{axis.subtitle}</span> : null}
           {axis.weightZero ? <span className={styles.zeroBadge}>不计分</span> : null}
           {axis.effectiveBaselineMax != null ? (
             <span className={styles.cardSub}>基准 {formatDimension(axis.effectiveBaselineMax)}</span>
@@ -706,30 +710,26 @@ export function RankingsAxisView({
   authenticated,
   compareSlugs,
   focusedAxisKey,
+  lockedSlug,
+  exporting = false,
+  onLockedSlugChange,
   onFocusAxisChange,
   onToggleCompare,
   onOpenDetail,
   onOpenScore,
+  onExportModel,
 }: RankingsAxisViewProps) {
   const [hoveredSlug, setHoveredSlug] = useState<string | null>(null);
-  const [lockedSlug, setLockedSlug] = useState<string | null>(null);
   const [activeGroupDims, setActiveGroupDims] = useState<Record<string, number | null>>({});
-
-  // Clear locked model if edition switch removes it, and support Escape key unlock.
-  useEffect(() => {
-    if (lockedSlug && !models.some((model) => model.slug === lockedSlug)) {
-      setLockedSlug(null);
-    }
-  }, [lockedSlug, models]);
 
   useEffect(() => {
     if (!lockedSlug) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setLockedSlug(null);
+      if (event.key === "Escape") onLockedSlugChange(null);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [lockedSlug]);
+  }, [lockedSlug, onLockedSlugChange]);
 
   const axes = useMemo(
     () => buildRankingsAxes(dimensions, models, displayMode, displays, activeGroupDims, emphasis, totalWeight),
@@ -747,7 +747,7 @@ export function RankingsAxisView({
   );
 
   const toggleLock = (slug: string) => {
-    setLockedSlug((curr) => (curr === slug ? null : slug));
+    onLockedSlugChange(lockedSlug === slug ? null : slug);
   };
 
   const handleOpenDetail = (axis: RankingsAxisSpec) => {
@@ -836,12 +836,23 @@ export function RankingsAxisView({
                 <span>评分</span>
               </button>
             ) : null}
+            {onExportModel ? (
+              <button
+                type="button"
+                className={styles.contextActionBtn}
+                disabled={exporting}
+                onClick={() => onExportModel(lockedModel.slug)}
+              >
+                <Icon name="download" size={13} />
+                <span>{exporting ? "导出中…" : "导出视角图"}</span>
+              </button>
+            ) : null}
             <button
               type="button"
               className={styles.contextUnlockBtn}
               aria-label="解除锁定"
               title="解除锁定 (Esc)"
-              onClick={() => setLockedSlug(null)}
+              onClick={() => onLockedSlugChange(null)}
             >
               <Icon name="close" size={13} />
             </button>

@@ -151,10 +151,15 @@
 }
 
 .contextActionLink:hover,
-.contextActionBtn:hover,
+.contextActionBtn:hover:not(:disabled),
 .contextUnlockBtn:hover {
   border-color: var(--ink);
   background: var(--hover);
+}
+
+.contextActionBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .contextActionActive {
@@ -586,6 +591,21 @@
 }
 
 @media (max-width: 760px) {
+  .contextBar {
+    padding: 10px 12px;
+    gap: 10px;
+  }
+
+  .contextActions {
+    width: 100%;
+  }
+
+  .contextActionLink,
+  .contextActionBtn,
+  .contextUnlockBtn {
+    min-height: 36px;
+  }
+
   .cardHead {
     padding: 8px 10px;
     gap: 8px;

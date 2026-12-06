@@ -1,7 +1,8 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError, api, errorMessage } from "../api/client";
 import type { RankingDimension, RankingModel } from "../api/types";
+import { AxisExportModelDialog } from "../components/AxisExportModelDialog";
 import { Button, IconButton } from "../components/Button";
 import { DetailDrawer, type DetailTarget } from "../components/DetailDrawer";
 import { DimensionScore } from "../components/DimensionScore";
@@ -30,6 +31,7 @@ import {
   type SortDir,
 } from "../domain/ranking";
 import { useAsyncData } from "../hooks/useAsyncData";
+import { downloadAxisModelImage } from "../lib/exportAxisImage";
 import { downloadRankingsImage } from "../lib/exportImage";
 import { boardDisplays, displayScoreLabel, formatDisplayScore } from "../lib/scoreEmphasis";
 import { formatClock, monthKicker, rankLabel } from "../lib/format";
@@ -143,6 +145,8 @@ export function Rankings() {
   const [modelOpen, setModelOpen] = useState(false);
   const [detail, setDetail] = useState<DetailTarget | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [lockedAxisSlug, setLockedAxisSlug] = useState<string | null>(null);
+  const [axisPickerOpen, setAxisPickerOpen] = useState(false);
 
   const activeEditionSlug = data?.edition?.slug ?? editionParam;
   useDocumentTitle(data?.edition ? `${data.edition.name} · 综合排行` : "综合排行");
@@ -165,6 +169,12 @@ export function Rankings() {
   );
   // One definition of every column's display range and maximum, shared with the PNG export.
   const displays = useMemo(() => boardDisplays(dimensions, models), [dimensions, models]);
+
+  useEffect(() => {
+    if (lockedAxisSlug && !models.some((model) => model.slug === lockedAxisSlug)) {
+      setLockedAxisSlug(null);
+    }
+  }, [lockedAxisSlug, models]);
 
   const updateSort = (key: string) => {
     const next = new URLSearchParams(params);
@@ -268,6 +278,19 @@ export function Rankings() {
     try {
       await downloadRankingsImage(data, { ...displayMode, emphasis: dimensionScoreEmphasis });
       toast("图片已导出");
+    } catch (caught) {
+      toast(errorMessage(caught), "error");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const exportAxisModel = async (slug: string) => {
+    if (!data || exporting) return;
+    setExporting(true);
+    try {
+      await downloadAxisModelImage(data, slug, { ...displayMode, emphasis: dimensionScoreEmphasis });
+      toast("视角图已导出");
     } catch (caught) {
       toast(errorMessage(caught), "error");
     } finally {
@@ -381,10 +404,14 @@ export function Rankings() {
           authenticated={session.authenticated}
           compareSlugs={compareSlugs}
           focusedAxisKey={focusedAxisKey}
+          lockedSlug={lockedAxisSlug}
+          exporting={exporting}
+          onLockedSlugChange={setLockedAxisSlug}
           onFocusAxisChange={handleFocusAxisChange}
           onToggleCompare={toggleCompare}
           onOpenDetail={setDetail}
           onOpenScore={session.authenticated ? (model) => setScoreTarget(model) : undefined}
+          onExportModel={(slug) => void exportAxisModel(slug)}
         />
       );
     } else {
@@ -590,9 +617,20 @@ export function Rankings() {
           </div>
           <Button
             compact
-            onClick={() => void exportImage()}
-            disabled={exporting || !data || data.edition == null}
-            aria-label="导出榜单图片"
+            onClick={() => {
+              if (viewMode === "axis") {
+                setAxisPickerOpen(true);
+              } else {
+                void exportImage();
+              }
+            }}
+            disabled={
+              exporting ||
+              !data ||
+              data.edition == null ||
+              (viewMode === "axis" && (models.length === 0 || dimensions.length === 0 || data.totalWeight === 0))
+            }
+            aria-label={viewMode === "axis" ? "选择模型导出视角图" : "导出榜单图片"}
           >
             <Icon name="download" size={13} />
             {exporting ? "导出中…" : "导出图片"}
@@ -655,6 +693,21 @@ export function Rankings() {
       ) : null}
       {modelOpen ? (
         <ModelDialog open models={models} editionSlug={activeEditionSlug} onClose={() => setModelOpen(false)} onSaved={refreshAll} />
+      ) : null}
+      {axisPickerOpen && data ? (
+        <AxisExportModelDialog
+          open
+          editionName={data.edition?.name ?? "综合排行"}
+          models={models}
+          preselectedSlug={lockedAxisSlug}
+          displayMode={displayMode}
+          displays={displays}
+          onSelect={(slug) => {
+            setAxisPickerOpen(false);
+            void exportAxisModel(slug);
+          }}
+          onClose={() => setAxisPickerOpen(false)}
+        />
       ) : null}
       {detail ? (
         <DetailDrawer

@@ -1,5 +1,7 @@
-import type { RankingDimension, RankingModel } from "../api/types.ts";
+import type { RankingDimension, RankingModel, Rankings } from "../api/types.ts";
+import { computeAutoDomain, fromTenths, type AxisDomain } from "./axisLayout.ts";
 import {
+  displayScoreLabel,
   formatDisplayScore,
   maxSharePercent,
   scoreEmphasisTone,
@@ -157,7 +159,7 @@ export function buildRankingsAxes(
     key: "composite",
     kind: "composite",
     title: !isPct ? "综合分" : displayMode.maxShare ? "综合占比" : "综合强度",
-    subtitle: totalWeight > 0 ? `总权重 ${totalWeight}` : "加权总分",
+    subtitle: displayScoreLabel(displayMode, "加权平均", "相对强度", "最高分占比"),
     weight: totalWeight,
     weightZero: false,
     groupColor: null,
@@ -244,7 +246,7 @@ export function buildRankingsAxes(
           key: `group:${group.name}`,
           kind: "group",
           title: group.name,
-          subtitle: `${activeSubDim.name} · 权重 ${activeSubDim.weight}`,
+          subtitle: activeSubDim.name,
           weight: activeSubDim.weight,
           weightZero: activeSubDim.weight <= 0,
           groupColor: group.color,
@@ -299,7 +301,7 @@ export function buildRankingsAxes(
           key: `group:${group.name}`,
           kind: "group",
           title: group.name,
-          subtitle: `组综合 · 权重 ${group.weight}`,
+          subtitle: "组综合",
           weight: group.weight,
           weightZero: group.weight <= 0,
           groupColor: group.color,
@@ -330,7 +332,7 @@ export function buildRankingsAxes(
       key: `dim:${dimension.id}`,
       kind: "dimension",
       title: dimension.name,
-      subtitle: dimension.weight <= 0 ? "权重 0 · 不计分" : `权重 ${dimension.weight}`,
+      subtitle: "",
       weight: dimension.weight,
       weightZero: dimension.weight <= 0,
       groupColor: null,
@@ -354,4 +356,257 @@ export function buildRankingsAxes(
   }
 
   return axes;
+}
+
+export interface AxisNeighborhood {
+  targetStatus: "scored" | "skipped" | "unrated";
+  windowOrder: string[];
+  axisRank: number | null;
+  axisTotal: number;
+  higherOutsideCount: number;
+  lowerOutsideCount: number;
+}
+
+export interface AxisModelSlice {
+  axis: RankingsAxisSpec;
+  neighborhood: AxisNeighborhood;
+  localDomain: AxisDomain;
+}
+
+export interface AxisModelHighlight {
+  axisKey: string;
+  title: string;
+  groupName: string | null;
+  displayLabel: string;
+  axisRank: number;
+  axisTotal: number;
+}
+
+export interface AxisModelExportSummary {
+  model: RankingModel;
+  totalModels: number;
+  compositeDisplay: string;
+  scoredWeightedCount: number;
+  totalWeightedCount: number;
+  skippedCount: number;
+  strongest: AxisModelHighlight | null;
+  weakest: AxisModelHighlight | null;
+}
+
+export interface AxisModelExportData {
+  targetModel: RankingModel;
+  summary: AxisModelExportSummary;
+  slices: AxisModelSlice[];
+}
+
+const NEIGHBORHOOD_LIMIT = 5;
+
+/**
+ * Selects up to 5 neighboring models centered on targetSlug (expanding toward the
+ * opposite side at board extremes) so dense axes stay legible around the target.
+ */
+export function selectAxisNeighborhood(axis: RankingsAxisSpec, targetSlug: string): AxisNeighborhood {
+  const n = axis.order.length;
+  const idx = axis.order.indexOf(targetSlug);
+  if (idx >= 0) {
+    let start = 0;
+    let end = n;
+    if (n > NEIGHBORHOOD_LIMIT) {
+      start = idx - 2;
+      end = idx + 3;
+      if (start < 0) {
+        end = Math.min(n, end + -start);
+        start = 0;
+      }
+      if (end > n) {
+        start = Math.max(0, start - (end - n));
+        end = n;
+      }
+    }
+    return {
+      targetStatus: "scored",
+      windowOrder: axis.order.slice(start, end),
+      axisRank: idx + 1,
+      axisTotal: n,
+      higherOutsideCount: start,
+      lowerOutsideCount: Math.max(0, n - end),
+    };
+  }
+
+  const isSkipped = axis.skippedModels.some((model) => model.slug === targetSlug);
+  const windowOrder = axis.order.slice(0, Math.min(NEIGHBORHOOD_LIMIT, n));
+  return {
+    targetStatus: isSkipped ? "skipped" : "unrated",
+    windowOrder,
+    axisRank: null,
+    axisTotal: n,
+    higherOutsideCount: 0,
+    lowerOutsideCount: Math.max(0, n - windowOrder.length),
+  };
+}
+
+/**
+ * Fits a tenths-aligned local axis domain around the windowed neighbors with a
+ * guaranteed >= 0.5 span matching pickAxisTicks and layoutHorizontalAxis.
+ */
+export function computeLocalAxisDomain(coords: number[], maxCap?: number): AxisDomain {
+  const valid = coords.filter((value) => Number.isFinite(value) && value >= 0);
+  if (valid.length === 0) {
+    return computeAutoDomain([], null, maxCap);
+  }
+
+  const hasCap = maxCap != null && Number.isFinite(maxCap) && maxCap > 0;
+  const clampLocal = (rawMin: number, rawMax: number): AxisDomain => {
+    let min = Math.max(0, fromTenths(Math.floor(rawMin * 10 + 1e-9)));
+    let max = Math.max(min + 0.5, fromTenths(Math.ceil(rawMax * 10 - 1e-9)));
+    if (hasCap) {
+      max = Math.min(max, maxCap);
+      if (max - min < 0.5) {
+        min = Math.max(0, fromTenths(Math.floor((max - 0.5) * 10 + 1e-9)));
+      }
+      max = Math.max(min + 0.5, max);
+    }
+    return { min, max };
+  };
+
+  const minVal = Math.min(...valid);
+  const maxVal = Math.max(...valid);
+  const rawSpan = maxVal - minVal;
+
+  if (rawSpan === 0) {
+    return clampLocal(minVal - 0.5, maxVal + 0.5);
+  }
+
+  if (rawSpan < 1) {
+    const pad = Math.max(0.1, rawSpan * 0.18);
+    let lo = Math.max(0, fromTenths(Math.floor((minVal - pad) * 10 + 1e-9)));
+    let hi = fromTenths(Math.ceil((maxVal + pad) * 10 - 1e-9));
+    if (hi - lo < 0.5) {
+      const mid = (minVal + maxVal) / 2;
+      lo = Math.max(0, fromTenths(Math.floor((mid - 0.25) * 10 + 1e-9)));
+      hi = fromTenths(Math.ceil((mid + 0.25) * 10 - 1e-9));
+    }
+    return clampLocal(lo, hi);
+  }
+
+  return computeAutoDomain(valid, null, maxCap);
+}
+
+interface HighlightCandidate {
+  sliceIndex: number;
+  weightZero: boolean;
+  ratio: number;
+  highlight: AxisModelHighlight;
+}
+
+function compareBestCandidate(a: HighlightCandidate, b: HighlightCandidate): number {
+  if (a.ratio !== b.ratio) return a.ratio - b.ratio;
+  if (a.highlight.axisRank !== b.highlight.axisRank) return a.highlight.axisRank - b.highlight.axisRank;
+  if (b.highlight.axisTotal !== a.highlight.axisTotal) return b.highlight.axisTotal - a.highlight.axisTotal;
+  return a.sliceIndex - b.sliceIndex;
+}
+
+function compareWorstCandidate(a: HighlightCandidate, b: HighlightCandidate): number {
+  if (a.ratio !== b.ratio) return b.ratio - a.ratio;
+  if (b.highlight.axisRank !== a.highlight.axisRank) return b.highlight.axisRank - a.highlight.axisRank;
+  if (b.highlight.axisTotal !== a.highlight.axisTotal) return b.highlight.axisTotal - a.highlight.axisTotal;
+  return b.sliceIndex - a.sliceIndex;
+}
+
+/**
+ * Builds single-model neighborhood export slices across the composite axis and all
+ * enabled numeric columns (groups always forced to group composite, zero weights included).
+ */
+export function buildAxisModelExportData(
+  rankings: Rankings,
+  targetSlug: string,
+  displayMode: ScoreDisplayMode,
+  displays: BoardDisplays,
+  emphasis = true,
+): AxisModelExportData {
+  const targetModel = rankings.models.find((model) => model.slug === targetSlug);
+  if (!targetModel) {
+    throw new Error("未找到目标模型");
+  }
+
+  // Always pass empty activeGroupDims so groups export at group-composite level.
+  const axes = buildRankingsAxes(
+    rankings.dimensions,
+    rankings.models,
+    displayMode,
+    displays,
+    {},
+    emphasis,
+    rankings.totalWeight,
+  );
+
+  const slices: AxisModelSlice[] = axes.map((axis) => {
+    const neighborhood = selectAxisNeighborhood(axis, targetSlug);
+    const windowCoords = neighborhood.windowOrder
+      .map((slug) => axis.coordsBySlug[slug])
+      .filter((coord): coord is number => coord != null && Number.isFinite(coord));
+    const localDomain = computeLocalAxisDomain(windowCoords, axis.maxCap);
+    return { axis, neighborhood, localDomain };
+  });
+
+  const weightedDims = rankings.dimensions.filter((dimension) => dimension.weight > 0);
+  const skipLookup = new Set(targetModel.skips);
+  const scoredWeightedCount = weightedDims.filter((dimension) => {
+    if (skipLookup.has(dimension.id)) return false;
+    const raw = targetModel.scores[String(dimension.id)];
+    return raw != null && Number.isFinite(raw) && raw >= 0;
+  }).length;
+  const skippedCount = rankings.dimensions.filter((dimension) => skipLookup.has(dimension.id)).length;
+
+  const allCandidates: HighlightCandidate[] = [];
+  slices.forEach((slice, sliceIndex) => {
+    if (slice.axis.kind === "composite") return;
+    if (slice.neighborhood.targetStatus !== "scored" || slice.neighborhood.axisRank == null) return;
+    const point = slice.axis.pointsBySlug[targetSlug];
+    if (!point) return;
+    const total = slice.neighborhood.axisTotal;
+    const ratio = total > 1 ? (slice.neighborhood.axisRank - 1) / (total - 1) : 0;
+    allCandidates.push({
+      sliceIndex,
+      weightZero: slice.axis.weightZero,
+      ratio,
+      highlight: {
+        axisKey: slice.axis.key,
+        title: slice.axis.title,
+        groupName: slice.axis.groupName,
+        displayLabel: point.displayLabel,
+        axisRank: slice.neighborhood.axisRank,
+        axisTotal: total,
+      },
+    });
+  });
+
+  const weightedCandidates = allCandidates.filter((candidate) => !candidate.weightZero);
+  const pool = weightedCandidates.length > 0 ? weightedCandidates : allCandidates;
+  const strongestCandidate = pool.length > 0 ? [...pool].sort(compareBestCandidate)[0] : null;
+  const remaining = strongestCandidate
+    ? pool.filter((candidate) => candidate.highlight.axisKey !== strongestCandidate.highlight.axisKey)
+    : [];
+  const weakestCandidate = remaining.length > 0 ? [...remaining].sort(compareWorstCandidate)[0] : null;
+
+  return {
+    targetModel,
+    summary: {
+      model: targetModel,
+      totalModels: rankings.models.length,
+      compositeDisplay: formatDisplayScore(
+        targetModel.score,
+        displayMode,
+        displays.compositeRange,
+        displays.compositeMax,
+        formatScore,
+      ),
+      scoredWeightedCount,
+      totalWeightedCount: weightedDims.length,
+      skippedCount,
+      strongest: strongestCandidate?.highlight ?? null,
+      weakest: weakestCandidate?.highlight ?? null,
+    },
+    slices,
+  };
 }
