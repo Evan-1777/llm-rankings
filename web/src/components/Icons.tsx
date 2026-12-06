@@ -47,6 +47,29 @@ const icons = {
   undo: <path d="M3 6.5h6.5a3.5 3.5 0 0 1 0 7H7M5.5 4 3 6.5 5.5 9" />,
   redo: <path d="M13 6.5H6.5a3.5 3.5 0 0 0 0 7H9M10.5 4 13 6.5 10.5 9" />,
   axis: <path d="M4.5 2.5v11M4.5 4h3M4.5 8h4.5M4.5 12h3M11.5 4.5h2M11.5 8h2M11.5 11.5h2" />,
+  table: <path d="M2.5 3.5h11v9h-11zM2.5 6.5h11M6.5 6.5v6M10.5 6.5v6" />,
+  axisH: <path d="M2.5 11.5h11M4.5 11.5V9M8 11.5V5M11.5 11.5V7.5M3.5 5h2M7 2.5h2M10.5 5h2" />,
+  zoomIn: (
+    <>
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="M5 7h4M7 5v4M10.3 10.3 13.5 13.5" />
+    </>
+  ),
+  zoomOut: (
+    <>
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="M5 7h4M10.3 10.3 13.5 13.5" />
+    </>
+  ),
+  focusCluster: (
+    <>
+      <circle cx="8" cy="8" r="5" />
+      <circle cx="8" cy="8" r="1.6" />
+    </>
+  ),
+  resetView: <path d="M2.5 6V2.5H6M10 2.5h3.5V6M2.5 10v3.5H6M10 13.5h3.5V10" />,
+  expand: <path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9" />,
+  collapse: <path d="M3 6.5h3.5V3M13 9.5H9.5V13M6.5 6.5 2.5 2.5M9.5 9.5l4 4" />,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof icons;

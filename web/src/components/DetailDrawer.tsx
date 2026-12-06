@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
-import type { RankingModel } from "../api/types";
-import { dimensionMax, dimensionRanks, formatDimension, type Dimension } from "../domain/ranking";
+import type { EditionImputation, RankingModel } from "../api/types";
+import { dimensionMax, dimensionRanks, editionImputation, formatDimension, formatImputationRule, type Dimension } from "../domain/ranking";
 import { barPercent, dimensionScoreRanges } from "../lib/scoreEmphasis";
 import { useDisplayPreferences } from "../preferences/DisplayPreferences";
 import { Dialog, DialogHeader } from "./Dialog";
@@ -21,11 +21,12 @@ export interface DetailTarget {
 interface DetailDrawerProps {
   target: DetailTarget;
   rows: RankingModel[];
+  imputation?: Partial<EditionImputation> | null;
   onClose: () => void;
 }
 
 /** Group and single-dimension detail share one drawer, so the two entries behave alike. */
-export function DetailDrawer({ target, rows, onClose }: DetailDrawerProps) {
+export function DetailDrawer({ target, rows, imputation, onClose }: DetailDrawerProps) {
   const { scorePercentageMode, scorePercentageMaxMode } = useDisplayPreferences();
   const displayMode = { percentage: scorePercentageMode, maxShare: scorePercentageMaxMode };
   const [activeId, setActiveId] = useState<number | null>(null);
@@ -108,7 +109,11 @@ export function DetailDrawer({ target, rows, onClose }: DetailDrawerProps) {
         <span className={styles.foot}>
           {scored.length} 个模型在该维度有评分
           {skipped.length > 0
-            ? ` / ${skipped.length} 个已跳过（计入总分时取该维度 60% 中位分 ${formatDimension(dimension.skipMedian)}）`
+            ? dimension.weight === 0
+              ? ` / ${skipped.length} 个已跳过（该维度权重为 0，不计入总分）`
+              : editionImputation(imputation).skipPolicy === "exclude"
+                ? ` / ${skipped.length} 个已跳过（按本期策略不占权重）`
+                : ` / ${skipped.length} 个已跳过（计入总分时取该维度 ${formatImputationRule(editionImputation(imputation).skipPolicy, editionImputation(imputation).skipPercent)} ${formatDimension(dimension.skipMedian)}）`
             : ""}
         </span>
       </div>

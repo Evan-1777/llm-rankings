@@ -1,6 +1,6 @@
-import type { RankingDimension, RankingModel } from "../api/types";
+import type { EditionImputation, RankingDimension, RankingModel } from "../api/types.ts";
 import type { QuickEditAction, QuickEditCell, QuickEditChange } from "./quickEdit.ts";
-import { compareNames, composite, convertScore, formatDimension, resolveBaselines } from "./ranking.ts";
+import { compareNames, composite, computeImputedValue, convertScore, editionImputation, formatDimension, resolveBaselines } from "./ranking.ts";
 
 export type AxisModelMeta = Record<string, { name: string; slug: string }>;
 
@@ -48,7 +48,8 @@ export interface AxisPreviewRow {
 export interface AxisImpactPreview {
   rows: AxisPreviewRow[];
   bySlug: Record<string, AxisPreviewRow>;
-  skipMedian: number;
+  skipMedian: number | null;
+  unratedValue: number | null;
   effectiveBaselineMax: number | null;
 }
 
@@ -492,6 +493,7 @@ export function previewDimensionImpact(
   dimensions: RankingDimension[],
   dimensionId: number,
   state: AxisState,
+  imputation?: Partial<EditionImputation> | null,
 ): AxisImpactPreview {
   const key = String(dimensionId);
 
@@ -529,6 +531,7 @@ export function previewDimensionImpact(
   const afterBaselines = resolveBaselines(dimensions, [...draftScoresBySlug.values()]);
   const effectiveBaselineMax = afterBaselines.get(dimensionId) ?? null;
 
+  const policy = editionImputation(imputation);
   const convertedCandidates: number[] = [];
   for (const model of models) {
     if (state.skips[model.slug]) continue;
@@ -536,14 +539,11 @@ export function previewDimensionImpact(
     if (value == null || !Number.isFinite(value) || value < 0) continue;
     convertedCandidates.push(convertScore(value, effectiveBaselineMax ?? undefined));
   }
-  convertedCandidates.sort((a, b) => a - b);
-  const skipMedian =
-    convertedCandidates.length > 0
-      ? convertedCandidates[Math.floor((convertedCandidates.length * 6) / 10)]
-      : 0;
+  const skipMedian = computeImputedValue(convertedCandidates, policy.skipPolicy, policy.skipPercent);
+  const unratedValue = computeImputedValue(convertedCandidates, policy.unratedPolicy, policy.unratedPercent);
 
   const previewDimensions = dimensions.map((dimension) =>
-    dimension.id === dimensionId ? { ...dimension, skipMedian } : dimension,
+    dimension.id === dimensionId ? { ...dimension, skipMedian, unratedValue } : dimension,
   );
 
   const afterEntries = rankEntries(
@@ -584,5 +584,5 @@ export function previewDimensionImpact(
     bySlug[slug] = row;
   }
 
-  return { rows, bySlug, skipMedian, effectiveBaselineMax };
+  return { rows, bySlug, skipMedian, unratedValue, effectiveBaselineMax };
 }

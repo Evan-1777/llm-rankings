@@ -72,10 +72,12 @@ type modelDimension struct {
 	BaselineMax *float64 `json:"baselineMax"`
 	// EffectiveBaselineMax is the baseline behind this model's composite score.
 	EffectiveBaselineMax *float64 `json:"effectiveBaselineMax"`
-	// SkipMedian is the converted value a skip contributes to the composite.
+	// SkipMedian is the converted value a skip contributes to the composite, or null when excluded.
 	SkipMedian *float64 `json:"skipMedian"`
-	Text       *string  `json:"text,omitempty"`
-	Note       *string  `json:"note,omitempty"`
+	// UnratedValue is the converted value an unrated dimension contributes for a participating model, or null when excluded.
+	UnratedValue *float64 `json:"unratedValue"`
+	Text         *string  `json:"text,omitempty"`
+	Note         *string  `json:"note,omitempty"`
 }
 
 func stampString(t *time.Time) *string {
@@ -495,6 +497,10 @@ func (s *Server) handleGetModel(w http.ResponseWriter, r *http.Request) {
 		if median, ok := snapshot.result.SkipMedians[d.ID]; ok && !d.TextMode {
 			value := median
 			item.SkipMedian = &value
+		}
+		if unrated, ok := snapshot.result.UnratedValues[d.ID]; ok && !d.TextMode {
+			value := unrated
+			item.UnratedValue = &value
 		}
 		if d.TextMode {
 			text := texts[d.ID]

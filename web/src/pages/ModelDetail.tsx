@@ -10,7 +10,7 @@ import { PageHeading } from "../components/PageHeading";
 import { ScoreDialog } from "../components/ScoreDialog";
 import { EmptyState, ErrorState, PageLoading } from "../components/States";
 import ui from "../components/ui.module.css";
-import { dimensionMax, dimensionRanks } from "../domain/ranking";
+import { dimensionMax, dimensionRanks, formatEditionPolicySummary } from "../domain/ranking";
 import { useAsyncData } from "../hooks/useAsyncData";
 import { barPercent, dimensionScoreRanges, displayScoreLabel, formatDisplayScore, scoreMax, scoreRange } from "../lib/scoreEmphasis";
 import { rankLabel } from "../lib/format";
@@ -230,7 +230,7 @@ export function ModelDetail() {
                     ? "最高分占比 / 100% = 同项最高分 / 相对条越强越长"
                     : "相对强度 / 100% = 最强，1% = 最弱 / 相对条越强越长"
                   : "相对条按最高分归一 / 名次按同维度已评分模型"}
-                {" / 跳过维度按 60% 中位分计入总分"}
+                {` / ${formatEditionPolicySummary(detail.edition)}`}
               </span>
               {dimensionScoreEmphasis ? (
                 <span className={ui.legend}>

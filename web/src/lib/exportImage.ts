@@ -3,6 +3,7 @@ import {
   boardColumns,
   dimensionKey,
   formatDimension,
+  formatEditionPolicySummary,
   groupKey,
   groupValue,
   snapshotBaselines,
@@ -191,7 +192,7 @@ export function renderExportCanvas(
   ctx.fillStyle = TOKENS.ink3;
   ctx.font = `12px ${TOKENS.mono}`;
   const groupCount = layout.columns.filter((column) => column.kind === "group").length;
-  const info = `${rows.length} 个模型 · ${rankings.dimensions.length} 个维度 · ${groupCount} 个维度组 · Skip 按 60% 中位分计入`;
+  const info = `${rows.length} 个模型 · ${rankings.dimensions.length} 个维度 · ${groupCount} 个维度组 · ${formatEditionPolicySummary(rankings.edition)}`;
   ctx.fillText(display.emphasis ? `${info} · 低分红 → 高分蓝` : info, PAD, 78);
 
   const headRule = layout.headerHeight;
@@ -246,7 +247,7 @@ export function renderExportCanvas(
       }
       if (column.kind === "group" && column.group) {
         const cell = displays.groups.get(column.group.name);
-        const value = groupValue(column.group, model.scores, baselines, model.skips);
+        const value = groupValue(column.group, model.scores, baselines, model.skips, rankings.dimensions);
         drawValue(ctx, column, y, formatDisplayScore(value, display, cell?.range, cell?.max, formatDimension), toneOf(value, cell?.range ?? null));
         continue;
       }

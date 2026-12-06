@@ -91,7 +91,7 @@ export function boardDisplays(dimensions: Dimension[], models: RankRow[]): Board
   for (const group of boardColumns(dimensions).groups) {
     // A group column reads like a dimension column, so its range comes from the
     // group values the board actually shows.
-    const values = models.map((model) => groupValue(group, model.scores, baselines, model.skips));
+    const values = models.map((model) => groupValue(group, model.scores, baselines, model.skips, dimensions));
     groups.set(group.name, { range: scoreRange(values), max: scoreMax(values) });
   }
   return {

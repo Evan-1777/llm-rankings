@@ -3,9 +3,12 @@ import test from "node:test";
 import { computeNeighborDeltas, placeModelAtScore, snapAxisScore, updateNodeScore, type AxisState } from "./axisEdit.ts";
 import {
   computeAutoDomain,
+  computeConvertedPercent,
   computeDenseClusterRange,
   computeSkipMedianRawScore,
+  formatConvertedPercent,
   layoutHorizontalAxis,
+  layoutStackPercentages,
   pickAxisTicks,
 } from "./axisLayout.ts";
 
@@ -148,4 +151,63 @@ test("computeSkipMedianRawScore and pickAxisTicks convert accurately", () => {
   const ticks = pickAxisTicks(8.0, 8.5, 6);
   assert.equal(ticks.step, 0.1);
   assert.deepEqual(ticks.major, [8, 8.1, 8.2, 8.3, 8.4, 8.5]);
+});
+
+test("computeConvertedPercent and formatConvertedPercent handle fixed, zero and invalid baselines", () => {
+  assert.equal(computeConvertedPercent(10.8, 10), 108);
+  assert.equal(formatConvertedPercent(10.8, 10), "108%");
+  assert.equal(formatConvertedPercent(8.85, 10), "88.5%");
+  assert.equal(formatConvertedPercent(0, 0), "—");
+  assert.equal(formatConvertedPercent(5, null), "—");
+  assert.equal(formatConvertedPercent(5, -1), "—");
+  assert.equal(formatConvertedPercent(Number.NaN, 10), "—");
+});
+
+test("layoutStackPercentages enforces zero overlap, pure centering for regulars and focus visibility", () => {
+  // Dense 6-node cluster around 8.2-8.6 within a narrow 100px window.
+  const dense = [
+    { key: 82, x: 200, label: "82%", priority: 0 },
+    { key: 83, x: 215, label: "83%", priority: 0 },
+    { key: 84, x: 230, label: "84%", priority: 3 }, // hovered
+    { key: 85, x: 245, label: "85%", priority: 0 },
+    { key: 86, x: 260, label: "86%", priority: 0 },
+    { key: 95, x: 400, label: "95%", priority: 0 },
+  ];
+  const minGap = 6;
+  const placed = layoutStackPercentages(dense, { minX: 50, maxX: 700, minGap });
+  const hovered = placed.find((item) => item.key === 84);
+  assert.ok(hovered && hovered.visible);
+  assert.equal(hovered.labelX, 230); // single focus item keeps exact centered x
+
+  const visible = placed.filter((item) => item.visible);
+  assert.ok(visible.some((item) => item.key === 95));
+  for (let i = 0; i < visible.length; i += 1) {
+    if (visible[i].priority === 0) {
+      assert.equal(visible[i].labelX, visible[i].x);
+    }
+    for (let j = i + 1; j < visible.length; j += 1) {
+      const a = visible[i];
+      const b = visible[j];
+      const gap = Math.abs(a.labelX - b.labelX) - (a.width + b.width) / 2;
+      assert.ok(gap >= minGap - 1e-6, `overlap between ${a.key} and ${b.key}: gap=${gap}`);
+    }
+  }
+
+  // Simultaneous hover (3), selected (2), anchor (1), drag (4) stay visible and separated.
+  const multiFocus = layoutStackPercentages(
+    [
+      { key: 1, x: 200, label: "84.5%", priority: 1 },
+      { key: 2, x: 205, label: "85%", priority: 2 },
+      { key: 3, x: 210, label: "86%", priority: 3 },
+      { key: 4, x: 214, label: "86.5%", priority: 4 },
+    ],
+    { minX: 40, maxX: 600, minGap: 6 },
+  );
+  assert.ok(multiFocus.every((item) => item.visible));
+  for (let i = 0; i < multiFocus.length; i += 1) {
+    for (let j = i + 1; j < multiFocus.length; j += 1) {
+      const gap = Math.abs(multiFocus[i].labelX - multiFocus[j].labelX) - (multiFocus[i].width + multiFocus[j].width) / 2;
+      assert.ok(gap >= 6 - 1e-6);
+    }
+  }
 });

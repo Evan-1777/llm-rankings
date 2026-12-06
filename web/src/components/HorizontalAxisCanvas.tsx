@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { RankingModel } from "../api/types";
+import type { EditionImputation, RankingModel } from "../api/types";
 import {
   computeNeighborDeltas,
   placeModelAtScore,
@@ -12,13 +12,16 @@ import {
   computeAutoDomain,
   computeDenseClusterRange,
   computeSkipMedianRawScore,
+  formatConvertedPercent,
   layoutHorizontalAxis,
+  layoutStackPercentages,
   pickAxisTicks,
   pixelXToScore,
   scoreToPixelX,
   type AxisDomain,
 } from "../domain/axisLayout";
-import { formatDimension } from "../domain/ranking";
+import { formatDimension, formatSkipRefLabel } from "../domain/ranking";
+import { Icon } from "./Icons";
 import styles from "./HorizontalAxisCanvas.module.css";
 
 export interface PoolDragState {
@@ -33,7 +36,10 @@ export interface HorizontalAxisCanvasProps {
   modelBySlug: Record<string, RankingModel>;
   modelMeta: AxisModelMeta;
   effectiveBaselineMax: number | null;
+  configuredBaselineMax?: number | null;
+  retainedSkippedMax?: number | null;
   skipMedian: number | null;
+  imputation?: Partial<EditionImputation> | null;
   saving: boolean;
   selectedSlug: string | null;
   hoveredSlug: string | null;
@@ -52,7 +58,9 @@ const TOP_MARGIN = 40;
 const LANE_HEIGHT = 34;
 const TAG_HEIGHT = 28;
 const STEM_BASE_GAP = 16;
-const RULER_HEIGHT = 34;
+const PCT_BAND_TOP = 8;
+const RULER_OFFSET = 30;
+const RULER_HEIGHT = 30;
 const DRAG_THRESHOLD_PX = 4;
 
 interface DragPreview {
@@ -89,7 +97,10 @@ export function HorizontalAxisCanvas({
   modelBySlug,
   modelMeta,
   effectiveBaselineMax,
+  configuredBaselineMax = null,
+  retainedSkippedMax = null,
   skipMedian,
+  imputation,
   saving,
   selectedSlug,
   hoveredSlug,
@@ -113,6 +124,7 @@ export function HorizontalAxisCanvas({
     () => axisState.order.map((slug) => axisState.scores[slug]).filter((v) => v != null && Number.isFinite(v)),
     [axisState.order, axisState.scores],
   );
+  // Freeze autoDomain during pointer drag so dragging past the top score never shifts the scale under the cursor.
   const autoDomain = useMemo(
     () => computeAutoDomain(scoresList, effectiveBaselineMax),
     [effectiveBaselineMax, scoresList],
@@ -206,6 +218,57 @@ export function HorizontalAxisCanvas({
   );
 
   const ticks = useMemo(() => pickAxisTicks(viewDomain.min, viewDomain.max, 9), [viewDomain.max, viewDomain.min]);
+  const liveEffectiveBaselineMax = useMemo(() => {
+    if (configuredBaselineMax != null && Number.isFinite(configuredBaselineMax) && configuredBaselineMax > 0) {
+      return configuredBaselineMax;
+    }
+    let max = -1;
+    let found = false;
+    for (const slug of effectiveState.order) {
+      const value = effectiveState.scores[slug];
+      if (value != null && Number.isFinite(value) && value >= 0) {
+        if (!found || value > max) max = value;
+        found = true;
+      }
+    }
+    if (poolHover && Number.isFinite(poolHover.score) && poolHover.score >= 0) {
+      if (!found || poolHover.score > max) max = poolHover.score;
+      found = true;
+    }
+    if (retainedSkippedMax != null && Number.isFinite(retainedSkippedMax) && retainedSkippedMax >= 0) {
+      if (!found || retainedSkippedMax > max) max = retainedSkippedMax;
+      found = true;
+    }
+    return found ? max : effectiveBaselineMax;
+  }, [configuredBaselineMax, effectiveBaselineMax, effectiveState.order, effectiveState.scores, poolHover, retainedSkippedMax]);
+
+  const percentageItems = useMemo(() => {
+    const inputs = layout.stacks.map((stack) => {
+      let priority = 0;
+      if (dragPreview?.active && stack.slugs.includes(dragPreview.slug)) priority = 4;
+      else if (hoveredSlug != null && stack.slugs.includes(hoveredSlug)) priority = 3;
+      else if (selectedSlug != null && stack.slugs.includes(selectedSlug)) priority = 2;
+      else if (effectiveState.anchorSlug != null && stack.slugs.includes(effectiveState.anchorSlug)) priority = 1;
+      return {
+        key: stack.key,
+        x: stack.x,
+        label: formatConvertedPercent(stack.score, liveEffectiveBaselineMax),
+        priority,
+      };
+    });
+    return layoutStackPercentages(inputs, {
+      minX: 16,
+      maxX: plotWidth - 16,
+      minGap: 6,
+    });
+  }, [dragPreview, effectiveState.anchorSlug, hoveredSlug, layout.stacks, liveEffectiveBaselineMax, plotWidth, selectedSlug]);
+
+  const stackByKey = useMemo(() => {
+    const map = new Map<number, (typeof layout.stacks)[number]>();
+    for (const stack of layout.stacks) map.set(stack.key, stack);
+    return map;
+  }, [layout.stacks]);
+
   const skipMedianRaw = useMemo(
     () => computeSkipMedianRawScore(skipMedian, effectiveBaselineMax),
     [effectiveBaselineMax, skipMedian],
@@ -213,7 +276,8 @@ export function HorizontalAxisCanvas({
 
   const laneRows = Math.max(2, layout.laneCount);
   const axisY = TOP_MARGIN + laneRows * LANE_HEIGHT + STEM_BASE_GAP;
-  const totalHeight = axisY + RULER_HEIGHT;
+  const rulerY = axisY + RULER_OFFSET;
+  const totalHeight = rulerY + RULER_HEIGHT;
   const tagTopForLane = (lane: number) => axisY - STEM_BASE_GAP - (lane + 1) * LANE_HEIGHT + 6;
 
   // Global mouse/pointer tracking for continuous horizontal node drag.
@@ -342,10 +406,10 @@ export function HorizontalAxisCanvas({
   };
 
   const baselineX =
-    effectiveBaselineMax != null &&
-    effectiveBaselineMax >= viewDomain.min - 1e-9 &&
-    effectiveBaselineMax <= viewDomain.max + 1e-9
-      ? scoreToPixelX(effectiveBaselineMax, viewDomain.min, viewDomain.max, plotWidth, PAD_X)
+    liveEffectiveBaselineMax != null &&
+    liveEffectiveBaselineMax >= viewDomain.min - 1e-9 &&
+    liveEffectiveBaselineMax <= viewDomain.max + 1e-9
+      ? scoreToPixelX(liveEffectiveBaselineMax, viewDomain.min, viewDomain.max, plotWidth, PAD_X)
       : null;
 
   const skipMedianX =
@@ -389,6 +453,7 @@ export function HorizontalAxisCanvas({
   const dragHudDeltas =
     dragPreview?.active ? computeNeighborDeltas(dragPreview.state, dragPreview.slug) : null;
 
+  const skipRefLabel = formatSkipRefLabel(imputation);
   const focusMatchesCluster =
     denseCluster != null &&
     customDomain != null &&
@@ -403,11 +468,13 @@ export function HorizontalAxisCanvas({
             区间 {viewDomain.min.toFixed(1)} – {viewDomain.max.toFixed(1)}
           </span>
           <span className={styles.zoomBadge}>{zoomRatio.toFixed(1)}×</span>
-          {effectiveBaselineMax != null ? (
-            <span className={styles.refSummary}>基准 {formatDimension(effectiveBaselineMax)}</span>
+          {liveEffectiveBaselineMax != null ? (
+            <span className={styles.refSummary}>基准 {formatDimension(liveEffectiveBaselineMax)}</span>
           ) : null}
           {skipMedianRaw != null ? (
-            <span className={styles.refSummary}>60% 中位 {formatDimension(skipMedianRaw)}</span>
+            <span className={styles.refSummary}>
+              {skipRefLabel} {formatDimension(skipMedianRaw)}
+            </span>
           ) : null}
         </div>
         <div className={styles.viewActions}>
@@ -415,36 +482,42 @@ export function HorizontalAxisCanvas({
             type="button"
             className={styles.viewBtn}
             aria-label="缩小视野"
+            title="缩小视野"
             disabled={customDomain == null && viewSpan >= fullSpan}
             onClick={() => zoomBy(1.5)}
           >
-            −
+            <Icon name="zoomOut" size={14} />
           </button>
           <button
             type="button"
             className={styles.viewBtn}
             aria-label="放大视野"
+            title="放大视野"
             disabled={viewSpan <= 0.55}
             onClick={() => zoomBy(0.6)}
           >
-            +
+            <Icon name="zoomIn" size={14} />
           </button>
           {denseCluster ? (
             <button
               type="button"
               className={`${styles.viewBtn} ${focusMatchesCluster ? styles.viewBtnActive : ""}`}
+              aria-label="聚焦密集区"
+              title="聚焦密集区"
               onClick={() => setCustomDomain(denseCluster)}
             >
-              聚焦密集区
+              <Icon name="focusCluster" size={14} />
             </button>
           ) : null}
           <button
             type="button"
             className={styles.viewBtn}
+            aria-label="重置全览"
+            title="重置全览"
             disabled={customDomain == null}
             onClick={() => setCustomDomain(null)}
           >
-            重置全览
+            <Icon name="resetView" size={14} />
           </button>
         </div>
       </div>
@@ -463,7 +536,7 @@ export function HorizontalAxisCanvas({
               viewBox={`0 0 ${plotWidth} ${totalHeight}`}
               aria-hidden="true"
             >
-              {/* Baseline & 60% skip median vertical reference lines */}
+              {/* Baseline & skip imputation vertical reference lines */}
               {skipMedianX != null && skipMedianRaw != null ? (
                 <g>
                   <line
@@ -483,12 +556,12 @@ export function HorizontalAxisCanvas({
                     fontSize="10"
                     fontFamily="var(--font-mono)"
                   >
-                    60% 中位 {formatDimension(skipMedianRaw)}
+                    {skipRefLabel} {formatDimension(skipMedianRaw)}
                   </text>
                 </g>
               ) : null}
 
-              {baselineX != null && effectiveBaselineMax != null ? (
+              {baselineX != null && liveEffectiveBaselineMax != null ? (
                 <g>
                   <line
                     x1={baselineX}
@@ -507,7 +580,7 @@ export function HorizontalAxisCanvas({
                     fontSize="10"
                     fontFamily="var(--font-mono)"
                   >
-                    基准 {formatDimension(effectiveBaselineMax)}
+                    基准 {formatDimension(liveEffectiveBaselineMax)}
                   </text>
                 </g>
               ) : null}
@@ -575,14 +648,22 @@ export function HorizontalAxisCanvas({
                 />
               ) : null}
 
-              {/* Horizontal ruler axis line + adaptive major/minor ticks */}
+              {/* Node axis line + separated bottom ruler layer with adaptive ticks */}
               <line
                 x1={PAD_X}
                 y1={axisY}
                 x2={plotWidth - PAD_X}
                 y2={axisY}
+                stroke="#d3ccbc"
+                strokeWidth="1"
+              />
+              <line
+                x1={PAD_X}
+                y1={rulerY}
+                x2={plotWidth - PAD_X}
+                y2={rulerY}
                 stroke="#14130f"
-                strokeWidth="1.6"
+                strokeWidth="1.2"
               />
               {ticks.minor.map((value) => {
                 const tx = scoreToPixelX(value, viewDomain.min, viewDomain.max, plotWidth, PAD_X);
@@ -590,9 +671,9 @@ export function HorizontalAxisCanvas({
                   <line
                     key={`min-${value}`}
                     x1={tx}
-                    y1={axisY}
+                    y1={rulerY}
                     x2={tx}
-                    y2={axisY + 5}
+                    y2={rulerY + 5}
                     stroke="#6b665a"
                     strokeWidth="1"
                   />
@@ -604,15 +685,15 @@ export function HorizontalAxisCanvas({
                   <g key={`maj-${value}`}>
                     <line
                       x1={tx}
-                      y1={axisY}
+                      y1={rulerY}
                       x2={tx}
-                      y2={axisY + 9}
+                      y2={rulerY + 9}
                       stroke="#14130f"
                       strokeWidth="1.3"
                     />
                     <text
                       x={tx}
-                      y={axisY + 24}
+                      y={rulerY + 23}
                       textAnchor="middle"
                       fill="#3f3b33"
                       fontSize="11"
@@ -625,9 +706,41 @@ export function HorizontalAxisCanvas({
               })}
             </svg>
 
+            {/* Percentage layer between node axis and ruler band */}
+            <div className={styles.pctLayer} aria-hidden="true">
+              {percentageItems.map((pctItem) => {
+                if (!pctItem.visible) return null;
+                const stack = stackByKey.get(pctItem.key);
+                const hasActive = Boolean(activeFocusSlug && stack?.slugs.includes(activeFocusSlug));
+                const hasAnchor = Boolean(
+                  effectiveState.anchorSlug && stack?.slugs.includes(effectiveState.anchorSlug),
+                );
+                const dimmed = activeFocusSlug != null && !hasActive;
+                return (
+                  <span
+                    key={pctItem.key}
+                    className={[
+                      styles.pctItem,
+                      hasActive || hasAnchor ? styles.pctItemFocus : "",
+                      dimmed ? styles.pctItemDimmed : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                    style={{
+                      left: pctItem.labelX,
+                      top: axisY + PCT_BAND_TOP,
+                    }}
+                  >
+                    {pctItem.label}
+                  </span>
+                );
+              })}
+            </div>
+
             {/* Mouse-only brush-select zoom strip over horizontal ruler */}
             <div
               className={styles.rulerOverlay}
+              style={{ top: rulerY, height: RULER_HEIGHT }}
               onPointerDown={(event) => {
                 if (event.pointerType !== "mouse" || event.button !== 0 || !stageRef.current) return;
                 const rect = stageRef.current.getBoundingClientRect();
@@ -743,7 +856,10 @@ export function HorizontalAxisCanvas({
                     left: scoreToPixelX(dragPreview.snappedScore, viewDomain.min, viewDomain.max, plotWidth, PAD_X),
                   }}
                 >
-                  <span>{formatDimension(dragPreview.snappedScore)}</span>
+                  <span>
+                    {formatDimension(dragPreview.snappedScore)} ·{" "}
+                    {formatConvertedPercent(dragPreview.snappedScore, liveEffectiveBaselineMax)}
+                  </span>
                   {dragHudDeltas.leftDelta != null ? <span>← +{dragHudDeltas.leftDelta.toFixed(1)}</span> : null}
                   {dragHudDeltas.rightDelta != null ? <span>+{dragHudDeltas.rightDelta.toFixed(1)} →</span> : null}
                   {dragPreview.tiedSlugs.length > 0 ? <span>并列</span> : null}
@@ -757,7 +873,10 @@ export function HorizontalAxisCanvas({
                   className={styles.dragHud}
                   style={{ left: poolHover.x }}
                 >
-                  <span>落位 {formatDimension(poolHover.score)}</span>
+                  <span>
+                    落位 {formatDimension(poolHover.score)} ·{" "}
+                    {formatConvertedPercent(poolHover.score, liveEffectiveBaselineMax)}
+                  </span>
                   {poolHover.deltas.leftDelta != null ? (
                     <span>← +{poolHover.deltas.leftDelta.toFixed(1)}</span>
                   ) : null}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker } from "react-router-dom";
 import { api, errorMessage } from "../api/client";
 import type { ModelDetail, ModelDimension, Rankings, RankingModel } from "../api/types";
-import { boardColumns, formatScore, previewRanking, type DimensionGroup } from "../domain/ranking";
+import { boardColumns, editionImputation, formatEditionPolicySummary, formatImputationRule, formatScore, previewRanking, type DimensionGroup } from "../domain/ranking";
 import { parseScoreInput } from "../domain/scoreInput";
 import { rankLabel } from "../lib/format";
 import { Button, IconButton } from "./Button";
@@ -42,11 +42,12 @@ interface ScoreDialogProps {
   open: boolean;
   model: RankingModel | null;
   rankings: Rankings;
+  fullSnapshot?: boolean;
   onClose: () => void;
   onSaved: () => void;
 }
 
-export function ScoreDialog({ open, model, rankings, onClose, onSaved }: ScoreDialogProps) {
+export function ScoreDialog({ open, model, rankings, fullSnapshot = false, onClose, onSaved }: ScoreDialogProps) {
   const [detail, setDetail] = useState<ModelDetail | null>(null);
   const [draft, setDraft] = useState<Record<number, DraftRow>>({});
   const [original, setOriginal] = useState<Record<number, OriginalRow>>({});
@@ -209,10 +210,20 @@ export function ScoreDialog({ open, model, rankings, onClose, onSaved }: ScoreDi
     return next;
   }, [dimensions]);
 
+  const policy = editionImputation(rankings.edition);
+
   const preview = useMemo(() => {
     if (!model) return null;
-    return previewRanking(previewRows, dimensions, model.slug, parsedValues, fallbackBaselines, skips);
-  }, [model, previewRows, dimensions, parsedValues, fallbackBaselines, skips]);
+    return previewRanking(
+      previewRows,
+      dimensions,
+      model.slug,
+      parsedValues,
+      fallbackBaselines,
+      skips,
+      fullSnapshot && rankings.edition ? editionImputation(rankings.edition) : undefined,
+    );
+  }, [model, previewRows, dimensions, parsedValues, fallbackBaselines, skips, fullSnapshot, rankings.edition]);
 
   const requestClose = useCallback(async () => {
     if (!dirty) {
@@ -398,7 +409,7 @@ export function ScoreDialog({ open, model, rankings, onClose, onSaved }: ScoreDi
                             <span className={styles.rowWeight}>权重 {dimension.weight}</span>
                           </div>
                           {row.skip ? (
-                            <span className={styles.skipBox}>Skip · 60% 中位分</span>
+                            <span className={styles.skipBox}>Skip · {formatImputationRule(policy.skipPolicy, policy.skipPercent)}</span>
                           ) : (
                             <input
                               className={styles.scoreInput}
@@ -469,7 +480,7 @@ export function ScoreDialog({ open, model, rankings, onClose, onSaved }: ScoreDi
       </div>
       <div className={ui.dialogFoot}>
         <div className={styles.footNote}>
-          <span className={styles.footHint}>非负、不设上限，保留一位小数；跳过维度按该维度 60% 中位分计入总分</span>
+          <span className={styles.footHint}>非负、不设上限，保留一位小数；{formatEditionPolicySummary(rankings.edition)}</span>
           {saveError ? (
             <span className={styles.saveError} role="alert">
               {saveError}

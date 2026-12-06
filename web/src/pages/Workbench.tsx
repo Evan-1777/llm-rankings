@@ -530,7 +530,7 @@ export function Workbench() {
       {content}
 
       {scoreTarget && data && !editing ? (
-        <ScoreDialog open model={scoreTarget} rankings={data} onClose={() => setScoreTarget(null)} onSaved={refreshAll} />
+        <ScoreDialog open model={scoreTarget} rankings={data} fullSnapshot onClose={() => setScoreTarget(null)} onSaved={refreshAll} />
       ) : null}
       {modelOpen && !editing ? (
         <ModelDialog

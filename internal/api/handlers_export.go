@@ -27,20 +27,24 @@ type exportModel struct {
 }
 
 type exportEdition struct {
-	ID           int64                       `json:"id"`
-	Slug         string                      `json:"slug"`
-	Name         string                      `json:"name"`
-	Published    bool                        `json:"published"`
-	IsDefault    bool                        `json:"isDefault"`
-	Position     int                         `json:"position"`
-	RankingNotes string                      `json:"rankingNotes"`
-	CreatedAt    string                      `json:"createdAt"`
-	UpdatedAt    string                      `json:"updatedAt"`
-	Models       []exportEditionModel        `json:"models"`
-	Dimensions   []dimensionSnapshotResponse `json:"dimensions"`
-	Scores       []exportScore               `json:"scores"`
-	Skips        []exportSkip                `json:"skips"`
-	Texts        []exportText                `json:"texts"`
+	ID             int64                       `json:"id"`
+	Slug           string                      `json:"slug"`
+	Name           string                      `json:"name"`
+	Published      bool                        `json:"published"`
+	IsDefault      bool                        `json:"isDefault"`
+	Position       int                         `json:"position"`
+	RankingNotes   string                      `json:"rankingNotes"`
+	SkipPolicy     string                      `json:"skipPolicy"`
+	SkipPercent    float64                     `json:"skipPercent"`
+	UnratedPolicy  string                      `json:"unratedPolicy"`
+	UnratedPercent float64                     `json:"unratedPercent"`
+	CreatedAt      string                      `json:"createdAt"`
+	UpdatedAt      string                      `json:"updatedAt"`
+	Models         []exportEditionModel        `json:"models"`
+	Dimensions     []dimensionSnapshotResponse `json:"dimensions"`
+	Scores         []exportScore               `json:"scores"`
+	Skips          []exportSkip                `json:"skips"`
+	Texts          []exportText                `json:"texts"`
 }
 
 type exportEditionModel struct {
@@ -166,20 +170,24 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		exportEditions = append(exportEditions, exportEdition{
-			ID:           ed.ID,
-			Slug:         ed.Slug,
-			Name:         ed.Name,
-			Published:    ed.Published,
-			IsDefault:    ed.IsDefault,
-			Position:     ed.Position,
-			RankingNotes: ed.RankingNotes,
-			CreatedAt:    ed.CreatedAt.UTC().Format(time.RFC3339),
-			UpdatedAt:    ed.UpdatedAt.UTC().Format(time.RFC3339),
-			Models:       edModels,
-			Dimensions:   toDimensionResponses(dims, effectiveBaselinesFor(dims, activeModels, scores)),
-			Scores:       edScores,
-			Skips:        edSkips,
-			Texts:        edTexts,
+			ID:             ed.ID,
+			Slug:           ed.Slug,
+			Name:           ed.Name,
+			Published:      ed.Published,
+			IsDefault:      ed.IsDefault,
+			Position:       ed.Position,
+			RankingNotes:   ed.RankingNotes,
+			SkipPolicy:     ed.SkipPolicy,
+			SkipPercent:    ed.SkipPercent,
+			UnratedPolicy:  ed.UnratedPolicy,
+			UnratedPercent: ed.UnratedPercent,
+			CreatedAt:      ed.CreatedAt.UTC().Format(time.RFC3339),
+			UpdatedAt:      ed.UpdatedAt.UTC().Format(time.RFC3339),
+			Models:         edModels,
+			Dimensions:     toDimensionResponses(dims, effectiveBaselinesFor(dims, activeModels, scores)),
+			Scores:         edScores,
+			Skips:          edSkips,
+			Texts:          edTexts,
 		})
 	}
 

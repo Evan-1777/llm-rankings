@@ -8,17 +8,56 @@ import (
 	"time"
 )
 
+// EditionImputation configures per-edition imputation for skipped and unrated dimensions.
+type EditionImputation struct {
+	SkipPolicy     string
+	SkipPercent    float64
+	UnratedPolicy  string
+	UnratedPercent float64
+}
+
+// DefaultEditionImputation returns the backward-compatible imputation defaults.
+func DefaultEditionImputation() EditionImputation {
+	return EditionImputation{
+		SkipPolicy:     "median_pct",
+		SkipPercent:    60,
+		UnratedPolicy:  "exclude",
+		UnratedPercent: 0,
+	}
+}
+
+func normalizeImputation(imp EditionImputation) EditionImputation {
+	def := DefaultEditionImputation()
+	if imp.SkipPolicy == "" {
+		imp.SkipPolicy = def.SkipPolicy
+		imp.SkipPercent = def.SkipPercent
+	} else if imp.SkipPolicy == "exclude" {
+		imp.SkipPercent = 0
+	}
+	if imp.UnratedPolicy == "" {
+		imp.UnratedPolicy = def.UnratedPolicy
+		imp.UnratedPercent = def.UnratedPercent
+	} else if imp.UnratedPolicy == "exclude" {
+		imp.UnratedPercent = 0
+	}
+	return imp
+}
+
 // Edition is one isolated ranking issue with its own dimensions, participants and notes.
 type Edition struct {
-	ID           int64
-	Slug         string
-	Name         string
-	Published    bool
-	IsDefault    bool
-	Position     int
-	RankingNotes string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	ID             int64
+	Slug           string
+	Name           string
+	Published      bool
+	IsDefault      bool
+	Position       int
+	RankingNotes   string
+	SkipPolicy     string
+	SkipPercent    float64
+	UnratedPolicy  string
+	UnratedPercent float64
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 // EditionSummary pairs an edition with its active dimension and model counts.
@@ -57,12 +96,16 @@ type EditionModelLink struct {
 	Hidden    bool
 }
 
-const editionColumns = "id, slug, name, published, is_default, position, ranking_notes, created_at, updated_at"
+const editionColumns = "id, slug, name, published, is_default, position, ranking_notes, skip_policy, skip_percent, unrated_policy, unrated_percent, created_at, updated_at"
 
 func scanEdition(row rowScanner) (Edition, error) {
 	var e Edition
 	var created, updated string
-	if err := row.Scan(&e.ID, &e.Slug, &e.Name, &e.Published, &e.IsDefault, &e.Position, &e.RankingNotes, &created, &updated); err != nil {
+	if err := row.Scan(
+		&e.ID, &e.Slug, &e.Name, &e.Published, &e.IsDefault, &e.Position, &e.RankingNotes,
+		&e.SkipPolicy, &e.SkipPercent, &e.UnratedPolicy, &e.UnratedPercent,
+		&created, &updated,
+	); err != nil {
 		return e, err
 	}
 	var err error
@@ -77,7 +120,8 @@ func scanEdition(row rowScanner) (Edition, error) {
 
 // ListEditions returns editions in display order, optionally including drafts.
 func (s *Store) ListEditions(ctx context.Context, includeDrafts bool) ([]EditionSummary, error) {
-	query := `SELECT e.id, e.slug, e.name, e.published, e.is_default, e.position, e.ranking_notes, e.created_at, e.updated_at,
+	query := `SELECT e.id, e.slug, e.name, e.published, e.is_default, e.position, e.ranking_notes,
+		e.skip_policy, e.skip_percent, e.unrated_policy, e.unrated_percent, e.created_at, e.updated_at,
 		(SELECT COUNT(*) FROM dimensions d WHERE d.edition_id = e.id AND d.archived_at IS NULL),
 		(SELECT COUNT(*) FROM edition_models em JOIN models m ON m.id = em.model_id WHERE em.edition_id = e.id AND m.archived_at IS NULL)
 		FROM editions e`
@@ -97,7 +141,8 @@ func (s *Store) ListEditions(ctx context.Context, includeDrafts bool) ([]Edition
 		var es EditionSummary
 		var created, updated string
 		if err := rows.Scan(
-			&es.ID, &es.Slug, &es.Name, &es.Published, &es.IsDefault, &es.Position, &es.RankingNotes, &created, &updated,
+			&es.ID, &es.Slug, &es.Name, &es.Published, &es.IsDefault, &es.Position, &es.RankingNotes,
+			&es.SkipPolicy, &es.SkipPercent, &es.UnratedPolicy, &es.UnratedPercent, &created, &updated,
 			&es.DimensionCount, &es.ModelCount,
 		); err != nil {
 			return nil, err
@@ -135,7 +180,8 @@ func (s *Store) EditionByID(ctx context.Context, id int64) (Edition, error) {
 
 // EditionByDimensionID returns the edition that owns a dimension.
 func (s *Store) EditionByDimensionID(ctx context.Context, dimensionID int64) (Edition, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT e.id, e.slug, e.name, e.published, e.is_default, e.position, e.ranking_notes, e.created_at, e.updated_at
+	row := s.db.QueryRowContext(ctx, `SELECT e.id, e.slug, e.name, e.published, e.is_default, e.position, e.ranking_notes,
+		e.skip_policy, e.skip_percent, e.unrated_policy, e.unrated_percent, e.created_at, e.updated_at
 		FROM editions e
 		JOIN dimensions d ON d.edition_id = e.id
 		WHERE d.id = ?`, dimensionID)
@@ -185,7 +231,8 @@ func (s *Store) ResolveEdition(ctx context.Context, requestedSlug string, isAdmi
 }
 
 // CreateEdition inserts a new unpublished draft edition at position 1.
-func (s *Store) CreateEdition(ctx context.Context, slug, name, rankingNotes string) (Edition, error) {
+func (s *Store) CreateEdition(ctx context.Context, slug, name, rankingNotes string, imputation EditionImputation) (Edition, error) {
+	imp := normalizeImputation(imputation)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Edition{}, err
@@ -196,8 +243,9 @@ func (s *Store) CreateEdition(ctx context.Context, slug, name, rankingNotes stri
 		return Edition{}, err
 	}
 	now := nowStamp()
-	res, err := tx.ExecContext(ctx, `INSERT INTO editions (slug, name, published, is_default, position, ranking_notes, created_at, updated_at)
-		VALUES (?, ?, 0, 0, 1, ?, ?, ?)`, slug, name, rankingNotes, now, now)
+	res, err := tx.ExecContext(ctx, `INSERT INTO editions (slug, name, published, is_default, position, ranking_notes, skip_policy, skip_percent, unrated_policy, unrated_percent, created_at, updated_at)
+		VALUES (?, ?, 0, 0, 1, ?, ?, ?, ?, ?, ?, ?)`,
+		slug, name, rankingNotes, imp.SkipPolicy, imp.SkipPercent, imp.UnratedPolicy, imp.UnratedPercent, now, now)
 	if err != nil {
 		if isUnique(err) {
 			return Edition{}, ErrConflict
@@ -214,11 +262,12 @@ func (s *Store) CreateEdition(ctx context.Context, slug, name, rankingNotes stri
 	return s.EditionByID(ctx, id)
 }
 
-// UpdateEdition updates editable metadata and publication/default flags.
-func (s *Store) UpdateEdition(ctx context.Context, id int64, name, rankingNotes string, published, isDefault bool) (Edition, error) {
+// UpdateEdition updates editable metadata, publication/default flags and imputation policy.
+func (s *Store) UpdateEdition(ctx context.Context, id int64, name, rankingNotes string, published, isDefault bool, imputation EditionImputation) (Edition, error) {
 	if !published && isDefault {
 		return Edition{}, fmt.Errorf("%w: draft edition cannot be default", ErrInvalid)
 	}
+	imp := normalizeImputation(imputation)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Edition{}, err
@@ -237,8 +286,8 @@ func (s *Store) UpdateEdition(ctx context.Context, id int64, name, rankingNotes 
 			return Edition{}, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE editions SET name = ?, ranking_notes = ?, published = ?, is_default = ?, updated_at = ? WHERE id = ?`,
-		name, rankingNotes, published, isDefault, nowStamp(), id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE editions SET name = ?, ranking_notes = ?, published = ?, is_default = ?, skip_policy = ?, skip_percent = ?, unrated_policy = ?, unrated_percent = ?, updated_at = ? WHERE id = ?`,
+		name, rankingNotes, published, isDefault, imp.SkipPolicy, imp.SkipPercent, imp.UnratedPolicy, imp.UnratedPercent, nowStamp(), id); err != nil {
 		return Edition{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -322,8 +371,9 @@ func (s *Store) CopyEdition(ctx context.Context, sourceID int64, opts EditionCop
 		return Edition{}, err
 	}
 	now := nowStamp()
-	res, err := tx.ExecContext(ctx, `INSERT INTO editions (slug, name, published, is_default, position, ranking_notes, created_at, updated_at)
-		VALUES (?, ?, 0, 0, 1, ?, ?, ?)`, opts.Slug, opts.Name, notes, now, now)
+	res, err := tx.ExecContext(ctx, `INSERT INTO editions (slug, name, published, is_default, position, ranking_notes, skip_policy, skip_percent, unrated_policy, unrated_percent, created_at, updated_at)
+		VALUES (?, ?, 0, 0, 1, ?, ?, ?, ?, ?, ?, ?)`,
+		opts.Slug, opts.Name, notes, src.SkipPolicy, src.SkipPercent, src.UnratedPolicy, src.UnratedPercent, now, now)
 	if err != nil {
 		if isUnique(err) {
 			return Edition{}, ErrConflict
@@ -556,7 +606,8 @@ func (s *Store) SyncEditionModels(ctx context.Context, editionID int64, addSlugs
 // ListEditionsForModel returns the editions in which modelID participates, filtered
 // by visibility, along with a map of editionID -> per-edition hidden state.
 func (s *Store) ListEditionsForModel(ctx context.Context, modelID int64, includeDrafts, includeHidden bool) ([]Edition, map[int64]bool, error) {
-	query := `SELECT e.id, e.slug, e.name, e.published, e.is_default, e.position, e.ranking_notes, e.created_at, e.updated_at, em.hidden
+	query := `SELECT e.id, e.slug, e.name, e.published, e.is_default, e.position, e.ranking_notes,
+		e.skip_policy, e.skip_percent, e.unrated_policy, e.unrated_percent, e.created_at, e.updated_at, em.hidden
 		FROM edition_models em
 		JOIN editions e ON e.id = em.edition_id
 		WHERE em.model_id = ?`
@@ -580,7 +631,10 @@ func (s *Store) ListEditionsForModel(ctx context.Context, modelID int64, include
 		var e Edition
 		var hidden bool
 		var created, updated string
-		if err := rows.Scan(&e.ID, &e.Slug, &e.Name, &e.Published, &e.IsDefault, &e.Position, &e.RankingNotes, &created, &updated, &hidden); err != nil {
+		if err := rows.Scan(
+			&e.ID, &e.Slug, &e.Name, &e.Published, &e.IsDefault, &e.Position, &e.RankingNotes,
+			&e.SkipPolicy, &e.SkipPercent, &e.UnratedPolicy, &e.UnratedPercent, &created, &updated, &hidden,
+		); err != nil {
 			return nil, nil, err
 		}
 		if e.CreatedAt, err = parseStamp(created); err != nil {

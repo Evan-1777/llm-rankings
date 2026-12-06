@@ -2,26 +2,32 @@ package api
 
 import (
 	"errors"
+	"math"
 	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"llmrank/internal/domain"
 	"llmrank/internal/store"
 )
 
 const rankingNotesLimit = 20000
 
 type editionResponse struct {
-	ID           int64  `json:"id"`
-	Slug         string `json:"slug"`
-	Name         string `json:"name"`
-	Published    bool   `json:"published"`
-	IsDefault    bool   `json:"isDefault"`
-	Position     int    `json:"position"`
-	RankingNotes string `json:"rankingNotes"`
-	CreatedAt    string `json:"createdAt"`
-	UpdatedAt    string `json:"updatedAt"`
+	ID             int64   `json:"id"`
+	Slug           string  `json:"slug"`
+	Name           string  `json:"name"`
+	Published      bool    `json:"published"`
+	IsDefault      bool    `json:"isDefault"`
+	Position       int     `json:"position"`
+	RankingNotes   string  `json:"rankingNotes"`
+	SkipPolicy     string  `json:"skipPolicy"`
+	SkipPercent    float64 `json:"skipPercent"`
+	UnratedPolicy  string  `json:"unratedPolicy"`
+	UnratedPercent float64 `json:"unratedPercent"`
+	CreatedAt      string  `json:"createdAt"`
+	UpdatedAt      string  `json:"updatedAt"`
 }
 
 type editionSummaryResponse struct {
@@ -42,15 +48,19 @@ type editionModelResponse struct {
 
 func toEditionResponse(e store.Edition) editionResponse {
 	return editionResponse{
-		ID:           e.ID,
-		Slug:         e.Slug,
-		Name:         e.Name,
-		Published:    e.Published,
-		IsDefault:    e.IsDefault,
-		Position:     e.Position,
-		RankingNotes: e.RankingNotes,
-		CreatedAt:    e.CreatedAt.UTC().Format(time.RFC3339),
-		UpdatedAt:    e.UpdatedAt.UTC().Format(time.RFC3339),
+		ID:             e.ID,
+		Slug:           e.Slug,
+		Name:           e.Name,
+		Published:      e.Published,
+		IsDefault:      e.IsDefault,
+		Position:       e.Position,
+		RankingNotes:   e.RankingNotes,
+		SkipPolicy:     e.SkipPolicy,
+		SkipPercent:    e.SkipPercent,
+		UnratedPolicy:  e.UnratedPolicy,
+		UnratedPercent: e.UnratedPercent,
+		CreatedAt:      e.CreatedAt.UTC().Format(time.RFC3339),
+		UpdatedAt:      e.UpdatedAt.UTC().Format(time.RFC3339),
 	}
 }
 
@@ -132,10 +142,56 @@ func (s *Server) handleListEditions(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func validateImputationFields(
+	base store.EditionImputation,
+	skipPolicy, unratedPolicy *string,
+	skipPercent, unratedPercent *float64,
+	isCreate bool,
+) (store.EditionImputation, map[string]string) {
+	fields := map[string]string{}
+	out := base
+
+	resolveOne := func(policyKey, percentKey string, curPolicy string, curPercent float64, polPtr *string, pctPtr *float64) (string, float64) {
+		policy := curPolicy
+		percent := curPercent
+		if polPtr != nil {
+			trimmed := strings.TrimSpace(*polPtr)
+			if !domain.ValidImputationMode(trimmed) {
+				fields[policyKey] = "折算策略不合法"
+				return policy, percent
+			}
+			policy = trimmed
+		}
+		if pctPtr != nil {
+			if math.IsNaN(*pctPtr) || math.IsInf(*pctPtr, 0) || *pctPtr < 0 || *pctPtr > 100 {
+				fields[percentKey] = "折算比例须在 0–100 之间"
+			} else {
+				percent = *pctPtr
+			}
+		} else if policy == string(domain.ImputeExclude) {
+			percent = 0
+		} else if isCreate && polPtr != nil {
+			fields[percentKey] = "请填写 0–100 的折算比例"
+		}
+		return policy, percent
+	}
+
+	out.SkipPolicy, out.SkipPercent = resolveOne("skipPolicy", "skipPercent", base.SkipPolicy, base.SkipPercent, skipPolicy, skipPercent)
+	out.UnratedPolicy, out.UnratedPercent = resolveOne("unratedPolicy", "unratedPercent", base.UnratedPolicy, base.UnratedPercent, unratedPolicy, unratedPercent)
+	if len(fields) == 0 {
+		return out, nil
+	}
+	return out, fields
+}
+
 type editionCreateInput struct {
-	Name         string `json:"name"`
-	Slug         string `json:"slug"`
-	RankingNotes string `json:"rankingNotes"`
+	Name           string   `json:"name"`
+	Slug           string   `json:"slug"`
+	RankingNotes   string   `json:"rankingNotes"`
+	SkipPolicy     *string  `json:"skipPolicy"`
+	SkipPercent    *float64 `json:"skipPercent"`
+	UnratedPolicy  *string  `json:"unratedPolicy"`
+	UnratedPercent *float64 `json:"unratedPercent"`
 }
 
 func (s *Server) handleCreateEdition(w http.ResponseWriter, r *http.Request) {
@@ -145,11 +201,19 @@ func (s *Server) handleCreateEdition(w http.ResponseWriter, r *http.Request) {
 	}
 	input.Name = strings.TrimSpace(input.Name)
 	input.Slug = strings.ToLower(strings.TrimSpace(input.Slug))
-	if fields := validateEditionFields(input.Name, input.Slug, input.RankingNotes, true); fields != nil {
+	fields := validateEditionFields(input.Name, input.Slug, input.RankingNotes, true)
+	imp, impFields := validateImputationFields(store.DefaultEditionImputation(), input.SkipPolicy, input.UnratedPolicy, input.SkipPercent, input.UnratedPercent, true)
+	for k, v := range impFields {
+		if fields == nil {
+			fields = map[string]string{}
+		}
+		fields[k] = v
+	}
+	if fields != nil {
 		writeFields(w, http.StatusUnprocessableEntity, "validation", "请检查期次信息", fields)
 		return
 	}
-	e, err := s.store.CreateEdition(r.Context(), input.Slug, input.Name, input.RankingNotes)
+	e, err := s.store.CreateEdition(r.Context(), input.Slug, input.Name, input.RankingNotes, imp)
 	if err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			writeFields(w, http.StatusConflict, "conflict", "slug 已存在", map[string]string{"slug": "slug 已存在"})
@@ -199,10 +263,14 @@ func (s *Server) handleReorderEditions(w http.ResponseWriter, r *http.Request) {
 }
 
 type editionPatch struct {
-	Name         *string `json:"name"`
-	RankingNotes *string `json:"rankingNotes"`
-	Published    *bool   `json:"published"`
-	IsDefault    *bool   `json:"isDefault"`
+	Name           *string  `json:"name"`
+	RankingNotes   *string  `json:"rankingNotes"`
+	Published      *bool    `json:"published"`
+	IsDefault      *bool    `json:"isDefault"`
+	SkipPolicy     *string  `json:"skipPolicy"`
+	SkipPercent    *float64 `json:"skipPercent"`
+	UnratedPolicy  *string  `json:"unratedPolicy"`
+	UnratedPercent *float64 `json:"unratedPercent"`
 }
 
 func (s *Server) handleUpdateEdition(w http.ResponseWriter, r *http.Request) {
@@ -215,7 +283,8 @@ func (s *Server) handleUpdateEdition(w http.ResponseWriter, r *http.Request) {
 	if !s.readJSON(w, r, &patch) {
 		return
 	}
-	if patch.Name == nil && patch.RankingNotes == nil && patch.Published == nil && patch.IsDefault == nil {
+	if patch.Name == nil && patch.RankingNotes == nil && patch.Published == nil && patch.IsDefault == nil &&
+		patch.SkipPolicy == nil && patch.SkipPercent == nil && patch.UnratedPolicy == nil && patch.UnratedPercent == nil {
 		writeFields(w, http.StatusUnprocessableEntity, "validation", "没有需要更新的字段", map[string]string{"_": "没有需要更新的字段"})
 		return
 	}
@@ -234,6 +303,18 @@ func (s *Server) handleUpdateEdition(w http.ResponseWriter, r *http.Request) {
 		isDefault = *patch.IsDefault
 	}
 	fields := validateEditionFields(name, "", rankingNotes, false)
+	imp, impFields := validateImputationFields(store.EditionImputation{
+		SkipPolicy:     current.SkipPolicy,
+		SkipPercent:    current.SkipPercent,
+		UnratedPolicy:  current.UnratedPolicy,
+		UnratedPercent: current.UnratedPercent,
+	}, patch.SkipPolicy, patch.UnratedPolicy, patch.SkipPercent, patch.UnratedPercent, false)
+	for k, v := range impFields {
+		if fields == nil {
+			fields = map[string]string{}
+		}
+		fields[k] = v
+	}
 	if !published {
 		if patch.IsDefault != nil && *patch.IsDefault {
 			if fields == nil {
@@ -247,7 +328,7 @@ func (s *Server) handleUpdateEdition(w http.ResponseWriter, r *http.Request) {
 		writeFields(w, http.StatusUnprocessableEntity, "validation", "请检查期次信息", fields)
 		return
 	}
-	updated, err := s.store.UpdateEdition(r.Context(), current.ID, name, rankingNotes, published, isDefault)
+	updated, err := s.store.UpdateEdition(r.Context(), current.ID, name, rankingNotes, published, isDefault, imp)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return

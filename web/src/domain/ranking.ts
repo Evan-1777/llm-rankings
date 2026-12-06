@@ -1,3 +1,5 @@
+import type { EditionImputation, ImputationMode } from "../api/types.ts";
+
 // Pure ranking, sorting and group rules shared with the Go implementation.
 export interface Dimension {
   id: number;
@@ -7,10 +9,109 @@ export interface Dimension {
   groupName?: string | null;
   /** Fixed percentage baseline; null means the snapshot maximum. */
   baselineMax?: number | null;
-  /** Converted value a skip contributes to the composite. */
+  /** Converted value a skip contributes to the composite; null when excluded. */
   skipMedian?: number | null;
+  /** Converted value an unrated dimension contributes to a participating model; null when excluded. */
+  unratedValue?: number | null;
   /** Baseline the current snapshot resolved for this dimension. */
   effectiveBaselineMax?: number | null;
+}
+
+export function defaultEditionImputation(): EditionImputation {
+  return {
+    skipPolicy: "median_pct",
+    skipPercent: 60,
+    unratedPolicy: "exclude",
+    unratedPercent: 0,
+  };
+}
+
+function normalizeImputationSide(
+  mode: ImputationMode | undefined,
+  percent: number | undefined,
+  fallbackMode: ImputationMode,
+  fallbackPercent: number,
+): { mode: ImputationMode; percent: number } {
+  const m = mode === "exclude" || mode === "median_pct" || mode === "mean_pct" ? mode : fallbackMode;
+  if (m === "exclude") return { mode: "exclude", percent: 0 };
+  const p = percent != null && Number.isFinite(percent) && percent >= 0 && percent <= 100 ? percent : fallbackPercent;
+  return { mode: m, percent: p };
+}
+
+export function editionImputation(edition?: Partial<EditionImputation> | null): EditionImputation {
+  const def = defaultEditionImputation();
+  if (!edition) return def;
+  const skip = normalizeImputationSide(edition.skipPolicy, edition.skipPercent, def.skipPolicy, def.skipPercent);
+  const unrated = normalizeImputationSide(edition.unratedPolicy, edition.unratedPercent, def.unratedPolicy, def.unratedPercent);
+  return {
+    skipPolicy: skip.mode,
+    skipPercent: skip.percent,
+    unratedPolicy: unrated.mode,
+    unratedPercent: unrated.percent,
+  };
+}
+
+/** Standard median (mean of middle pair for even count) or arithmetic mean scaled by percent/100. */
+export function computeImputedValue(
+  convertedValues: number[],
+  mode: ImputationMode,
+  percent: number,
+): number | null {
+  if (mode === "exclude") return null;
+  if (!Number.isFinite(percent) || percent < 0) return 0;
+  const valid = convertedValues.filter((value) => Number.isFinite(value) && value >= 0);
+  if (valid.length === 0) return 0;
+  let base = 0;
+  if (mode === "median_pct") {
+    const sorted = [...valid].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    base = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  } else {
+    let sum = 0;
+    for (const value of valid) sum += value;
+    base = sum / valid.length;
+  }
+  const result = base * (percent / 100);
+  return Number.isFinite(result) ? result : 0;
+}
+
+export function formatPolicyPercent(percent: number): string {
+  if (!Number.isFinite(percent)) return "0";
+  const rounded = Math.round(percent * 100 + 1e-9) / 100;
+  return String(rounded);
+}
+
+export function formatImputationRule(mode: ImputationMode, percent: number, compact = false): string {
+  if (mode === "exclude") return "不计入";
+  if (mode === "median_pct") return `${formatPolicyPercent(percent)}% ${compact ? "中位" : "中位数"}`;
+  return `${formatPolicyPercent(percent)}% ${compact ? "均数" : "平均数"}`;
+}
+
+export function formatSkipRefLabel(imputation?: Partial<EditionImputation> | null): string {
+  const policy = editionImputation(imputation);
+  if (policy.skipPolicy === "exclude") return "Skip 不计入";
+  return `Skip ${formatImputationRule(policy.skipPolicy, policy.skipPercent, true)}`;
+}
+
+export function formatEditionPolicySummary(imputation?: Partial<EditionImputation> | null): string {
+  const policy = editionImputation(imputation);
+  return `Skip ${formatImputationRule(policy.skipPolicy, policy.skipPercent)} · 未评分 ${formatImputationRule(policy.unratedPolicy, policy.unratedPercent)}`;
+}
+
+/** True when the model rated or skipped at least one positive-weight dimension. */
+export function hasWeightedParticipation(
+  dimensions: Dimension[],
+  scores: Record<string, number>,
+  skips?: Iterable<number>,
+): boolean {
+  const skipped = skipSet(skips);
+  for (const dimension of dimensions) {
+    if (dimension.weight <= 0) continue;
+    if (skipped.has(dimension.id)) return true;
+    const value = scores[String(dimension.id)];
+    if (value != null && Number.isFinite(value) && value >= 0) return true;
+  }
+  return false;
 }
 
 /** Effective baselines carried by a board snapshot, keyed by dimension. */
@@ -103,19 +204,27 @@ export function skipSet(skips: Iterable<number> | undefined): Set<number> {
 
 /**
  * The value one dimension column contributes to the composite, on the converted
- * scale: the imputed median when skipped, the converted rating when rated, and
- * nothing when the model neither rated nor skipped the dimension.
+ * scale: the imputed value when skipped, the converted rating when rated, the
+ * unrated imputed value when participating and enabled, and null otherwise.
  */
 export function columnValue(
   dimension: Dimension,
   scores: Record<string, number>,
   baselines: Map<number, number>,
   skips?: Iterable<number>,
+  participating = true,
 ): number | null {
-  if (skipSet(skips).has(dimension.id)) return dimension.skipMedian ?? 0;
+  if (skipSet(skips).has(dimension.id)) {
+    return dimension.skipMedian != null && Number.isFinite(dimension.skipMedian) ? dimension.skipMedian : null;
+  }
   const value = scores[String(dimension.id)];
-  if (value == null || !Number.isFinite(value) || value < 0) return null;
-  return convertScore(value, baselines.get(dimension.id));
+  if (value != null && Number.isFinite(value) && value >= 0) {
+    return convertScore(value, baselines.get(dimension.id));
+  }
+  if (participating && dimension.unratedValue != null && Number.isFinite(dimension.unratedValue)) {
+    return dimension.unratedValue;
+  }
+  return null;
 }
 
 export function composite(
@@ -132,7 +241,7 @@ export function composite(
   for (const dimension of ordered) {
     if (dimension.weight > 0) totalWeight += dimension.weight;
   }
-  if (totalWeight === 0) {
+  if (totalWeight === 0 || !hasWeightedParticipation(ordered, scores, skipped)) {
     return { score: null, scoredCount: 0 };
   }
   let scoredWeight = 0;
@@ -143,13 +252,11 @@ export function composite(
     const isSkipped = skipped.has(dimension.id);
     const value = scores[String(dimension.id)];
     const rated = value != null && Number.isFinite(value) && value >= 0;
-    if (!rated && !isSkipped) continue;
+    // A skipped dimension keeps its weight when active, but drops out of the rated count.
+    if (!isSkipped && rated) scoredCount += 1;
+    const converted = columnValue(dimension, scores, baselines, skipped, true);
+    if (converted == null) continue;
     scoredWeight += dimension.weight;
-    // A skipped dimension keeps its weight but drops out of the rated count.
-    if (!isSkipped) scoredCount += 1;
-    const converted = isSkipped
-      ? dimension.skipMedian ?? 0
-      : convertScore(value ?? 0, baselines.get(dimension.id));
     weighted += (dimension.weight / totalWeight) * converted;
   }
   if (scoredWeight === 0) {
@@ -227,13 +334,18 @@ export function groupValue(
   scores: Record<string, number>,
   baselines: Map<number, number>,
   skips?: Iterable<number>,
+  participatingOrDimensions: boolean | Dimension[] = true,
 ): number | null {
+  const participating = Array.isArray(participatingOrDimensions)
+    ? hasWeightedParticipation(participatingOrDimensions, scores, skips)
+    : participatingOrDimensions;
+  if (!participating) return null;
   const skipped = skipSet(skips);
   let weight = 0;
   let sum = 0;
   for (const dimension of group.dimensions) {
     if (dimension.weight <= 0) continue;
-    const converted = columnValue(dimension, scores, baselines, skipped);
+    const converted = columnValue(dimension, scores, baselines, skipped, true);
     if (converted == null) continue;
     weight += dimension.weight;
     sum += dimension.weight * converted;
@@ -258,13 +370,14 @@ function rowValue(
   key: string,
   groups: DimensionGroup[],
   baselines: Map<number, number>,
+  participating: boolean,
 ): number | null {
   if (key === "score") return row.score;
   if (key === "rank") return row.rank;
   if (key === "scored") return row.scoredCount ?? 0;
   if (key.startsWith("group-")) {
     const group = groups.find((item) => groupKey(item.name) === key);
-    return group ? groupValue(group, row.scores, baselines, row.skips) : null;
+    return group ? groupValue(group, row.scores, baselines, row.skips, participating) : null;
   }
   const id = dimensionIdFromKey(key);
   if (id == null) return null;
@@ -292,6 +405,8 @@ export interface SortOptions {
   groups?: DimensionGroup[];
   /** Converted baselines for the group-<name> sort keys. */
   baselines?: Map<number, number>;
+  /** Full weighted dimension list to determine each model's participation for group sorting. */
+  dimensions?: Dimension[];
 }
 
 /**
@@ -312,6 +427,9 @@ function sortGroup<T extends RankRow>(rows: T[], key: string, dir: SortDir, opti
   const lead = key === "model" ? null : options.unscoredFirst === true;
   const groups = options.groups ?? [];
   const baselines = options.baselines ?? new Map<number, number>();
+  const participatingMap = options.dimensions
+    ? new Map(rows.map((row) => [row.slug, hasWeightedParticipation(options.dimensions!, row.scores, row.skips)]))
+    : null;
   const sorted = [...rows];
   sorted.sort((a, b) => {
     if (lead !== null && unscored(a) !== unscored(b)) {
@@ -323,8 +441,8 @@ function sortGroup<T extends RankRow>(rows: T[], key: string, dir: SortDir, opti
       return dir === "asc" ? names : -names;
     }
 
-    const av = rowValue(a, key, groups, baselines);
-    const bv = rowValue(b, key, groups, baselines);
+    const av = rowValue(a, key, groups, baselines, participatingMap?.get(a.slug) ?? true);
+    const bv = rowValue(b, key, groups, baselines, participatingMap?.get(b.slug) ?? true);
     if (av == null || bv == null) {
       if (av == null && bv == null) return compareOfficial(a, b);
       return av == null ? 1 : -1;
@@ -363,6 +481,7 @@ export function previewRanking(
   values: Record<number, number | null>,
   fallback?: Record<number, number | null>,
   skips: number[] = [],
+  imputation?: EditionImputation,
 ): Preview {
   const drafts = new Map<string, Record<string, number>>();
   const skipDrafts = new Map<string, number[]>();
@@ -384,9 +503,28 @@ export function previewRanking(
   // Resolve baselines after merging the draft so raising the top score lifts
   // the automatic baseline exactly like the saved snapshot will.
   const baselines = resolveBaselines(dimensions, [...drafts.values()], fallback);
+  const policy = imputation ? editionImputation(imputation) : null;
+  const previewDimensions = policy
+    ? dimensions.map((dimension) => {
+        const convertedCandidates: number[] = [];
+        const baseline = baselines.get(dimension.id);
+        for (const row of rows) {
+          if (skipSet(skipDrafts.get(row.slug)).has(dimension.id)) continue;
+          const value = drafts.get(row.slug)?.[String(dimension.id)];
+          if (value == null || !Number.isFinite(value) || value < 0) continue;
+          convertedCandidates.push(convertScore(value, baseline));
+        }
+        return {
+          ...dimension,
+          skipMedian: computeImputedValue(convertedCandidates, policy.skipPolicy, policy.skipPercent),
+          unratedValue: computeImputedValue(convertedCandidates, policy.unratedPolicy, policy.unratedPercent),
+        };
+      })
+    : dimensions;
+
   const computed = rows.map((row) => ({
     row,
-    result: composite(dimensions, drafts.get(row.slug) ?? {}, baselines, skipDrafts.get(row.slug)),
+    result: composite(previewDimensions, drafts.get(row.slug) ?? {}, baselines, skipDrafts.get(row.slug)),
   }));
   computed.sort((a, b) => {
     if (Boolean(a.row.hidden) !== Boolean(b.row.hidden)) return a.row.hidden ? 1 : -1;

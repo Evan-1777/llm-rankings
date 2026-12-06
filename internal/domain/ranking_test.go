@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"fmt"
 	"math"
 	"testing"
 )
@@ -411,10 +410,11 @@ func TestEffectiveBaselinesIgnoresScoresOutsideSnapshot(t *testing.T) {
 // 3 Writing (w30) is "Craft" and 4 Speed (w10) stays ungrouped; groups are a
 // display concern and live only in TS, so Go pins the values it owns while the
 // frontend fixture carries the same ratings, skips and skip medians.
-// Skip medians d1..d4 = 80/60/90/70 give the composites charlie 79 (4 rated),
-// delta 78 (every dimension skipped), alpha 67 (d2 skipped inside Core),
-// bravo 63 (d1 skipped while holding that dimension's highest rating) and the
-// hidden echo 87, whose rating decides d1's percentile.
+// Skip medians (standard median * 60%) d1..d4 = 48/36/51/36 give the
+// composites charlie 79 (4 rated), alpha 62.2 (d2 skipped inside Core),
+// bravo 50.2 (d1 skipped while holding that dimension's highest rating),
+// delta 45.3 (every dimension skipped) and the hidden echo 87, whose rating
+// decides d1's median.
 func skipFixture() Input {
 	return Input{
 		Dimensions: fixedDims(10, 40, 20, 30, 10),
@@ -471,7 +471,7 @@ func skipRow(t *testing.T, result Result, slug string) Row {
 
 func TestComputeSkipMediansUseUnskippedCandidates(t *testing.T) {
 	result := Compute(skipFixture())
-	want := map[int64]float64{1: 80, 2: 60, 3: 90, 4: 70}
+	want := map[int64]float64{1: 48, 2: 36, 3: 51, 4: 36}
 	for id, value := range want {
 		if !closeEnough(result.SkipMedians[id], value) {
 			t.Fatalf("skip median of dimension %d = %v, want %v", id, result.SkipMedians[id], value)
@@ -479,7 +479,7 @@ func TestComputeSkipMediansUseUnskippedCandidates(t *testing.T) {
 	}
 
 	// bravo holds dimension 1's highest rating (10) and skips it; the rating
-	// stays out of the candidates, so the percentile stays 80 instead of 90.
+	// stays out of the candidates, so the 60% median stays 48 instead of 51.
 	rated := skipFixture()
 	kept := make([]Skip, 0, len(rated.Skips))
 	for _, skip := range rated.Skips {
@@ -489,11 +489,11 @@ func TestComputeSkipMediansUseUnskippedCandidates(t *testing.T) {
 		kept = append(kept, skip)
 	}
 	rated.Skips = kept
-	if got := Compute(rated).SkipMedians[1]; !closeEnough(got, 90) {
-		t.Fatalf("skipped rating leaked into the candidates: d1 = %v, want 90", got)
+	if got := Compute(rated).SkipMedians[1]; !closeEnough(got, 51) {
+		t.Fatalf("skipped rating leaked into the candidates: d1 = %v, want 51", got)
 	}
 
-	// The hidden model decides the percentile: without echo d1 picks 90.
+	// The hidden model decides the median: without echo d1 picks (60+90)/2*0.6 = 45.
 	visible := skipFixture()
 	visible.Models = visible.Models[:4]
 	scores := make([]Score, 0, len(visible.Scores))
@@ -503,8 +503,8 @@ func TestComputeSkipMediansUseUnskippedCandidates(t *testing.T) {
 		}
 	}
 	visible.Scores = scores
-	if got := Compute(visible).SkipMedians[1]; !closeEnough(got, 90) {
-		t.Fatalf("hidden model must set the median: d1 = %v, want 90", got)
+	if got := Compute(visible).SkipMedians[1]; !closeEnough(got, 45) {
+		t.Fatalf("hidden model must set the median: d1 = %v, want 45", got)
 	}
 }
 
@@ -514,13 +514,13 @@ func TestComputeSkipReplacesRatingAndKeepsWeight(t *testing.T) {
 	plain := Compute(rated)
 	skipped := Compute(skipFixture())
 
-	// alpha rates d2 at 5 (50%) and skips it, taking the 60% median 60 instead:
-	// 65 -> 67 while the weight denominator stays untouched.
+	// alpha rates d2 at 5 (50%) and skips it, taking the 60% median 36 instead:
+	// 65 -> 62.2 while the weight denominator stays untouched.
 	if got := skipRow(t, plain, "alpha"); got.Score == nil || !closeEnough(*got.Score, 65) {
 		t.Fatalf("unskipped alpha = %+v, want 65", got)
 	}
-	if got := skipRow(t, skipped, "alpha"); got.Score == nil || !closeEnough(*got.Score, 67) {
-		t.Fatalf("skipped alpha = %+v, want 67", got)
+	if got := skipRow(t, skipped, "alpha"); got.Score == nil || !closeEnough(*got.Score, 62.2) {
+		t.Fatalf("skipped alpha = %+v, want 62.2", got)
 	}
 	if skipped.TotalWeight != 100 {
 		t.Fatalf("skip must not shrink the weight denominator: %d", skipped.TotalWeight)
@@ -534,9 +534,9 @@ func TestComputeSkipFixtureOrdering(t *testing.T) {
 		score float64
 	}{
 		{"charlie", 79}, // every dimension rated
-		{"delta", 78},   // every dimension skipped, still scored from the medians
-		{"alpha", 67},   // d2 skipped inside the Core group
-		{"bravo", 63},   // d1 skipped while holding its highest rating
+		{"alpha", 62.2}, // d2 skipped inside the Core group
+		{"bravo", 50.2}, // d1 skipped while holding its highest rating
+		{"delta", 45.3}, // every dimension skipped, still scored from the medians
 	}
 	for i, expected := range want {
 		row := result.Rows[i]
@@ -560,32 +560,85 @@ func TestComputeScoredCountDropsSkippedDimensions(t *testing.T) {
 	}
 }
 
-func TestSkipMedianPicksTheSixtiethPercentileIndex(t *testing.T) {
-	// floor(n*0.6) selects index 0/1/3/5 for 1/2/5/9 candidates; a fixed
-	// baseline of 100 keeps each converted value equal to its rating.
-	for _, tc := range []struct{ candidates, index int }{{1, 0}, {2, 1}, {5, 3}, {9, 5}} {
-		models := make([]Model, 0, tc.candidates)
-		all := make([]Score, 0, tc.candidates)
-		for i := 1; i <= tc.candidates; i++ {
-			models = append(models, Model{ID: int64(i), Slug: fmt.Sprintf("m%d", i), Name: "M"})
-			all = append(all, Score{ModelID: int64(i), DimensionID: 1, Value: float64(i)})
-		}
-		result := Compute(Input{Dimensions: fixedDims(100, 100), Models: models, Scores: all})
-		if got, want := result.SkipMedians[1], float64(tc.index+1); !closeEnough(got, want) {
-			t.Fatalf("%d candidates: median = %v, want %v (index %d)", tc.candidates, got, want, tc.index)
+func TestImputationModesAndUnratedAntiPollution(t *testing.T) {
+	// Odd and even standard medians at 100% and 75% mean.
+	odd := Compute(Input{
+		Dimensions: fixedDims(100, 100),
+		Models:     []Model{{ID: 1, Slug: "m1", Name: "M1"}, {ID: 2, Slug: "m2", Name: "M2"}, {ID: 3, Slug: "m3", Name: "M3"}},
+		Scores:     []Score{{ModelID: 1, DimensionID: 1, Value: 10}, {ModelID: 2, DimensionID: 1, Value: 40}, {ModelID: 3, DimensionID: 1, Value: 90}},
+		SkipPolicy: ImputationPolicy{Mode: ImputeMedianPct, Percent: 100},
+	})
+	if !closeEnough(odd.SkipMedians[1], 40) {
+		t.Fatalf("odd median = %v, want 40", odd.SkipMedians[1])
+	}
+	even := Compute(Input{
+		Dimensions: fixedDims(100, 100),
+		Models: []Model{
+			{ID: 1, Slug: "m1", Name: "M1"}, {ID: 2, Slug: "m2", Name: "M2"},
+			{ID: 3, Slug: "m3", Name: "M3"}, {ID: 4, Slug: "m4", Name: "M4"},
+		},
+		Scores: []Score{
+			{ModelID: 1, DimensionID: 1, Value: 10}, {ModelID: 2, DimensionID: 1, Value: 20},
+			{ModelID: 3, DimensionID: 1, Value: 40}, {ModelID: 4, DimensionID: 1, Value: 90},
+		},
+		SkipPolicy: ImputationPolicy{Mode: ImputeMedianPct, Percent: 50},
+	})
+	if !closeEnough(even.SkipMedians[1], 15) {
+		t.Fatalf("even 50%% median = %v, want 15", even.SkipMedians[1])
+	}
+
+	// Mean policy, exclude skip, and unrated anti-pollution (including zero-weight-only model).
+	res := Compute(Input{
+		Dimensions: fixedDims(10, 60, 40, 0),
+		Models: []Model{
+			{ID: 1, Slug: "full", Name: "Full"},
+			{ID: 2, Slug: "partial", Name: "Partial"},
+			{ID: 3, Slug: "unrated", Name: "Unrated"},
+			{ID: 4, Slug: "zero-only", Name: "ZeroOnly"},
+		},
+		Scores: []Score{
+			{ModelID: 1, DimensionID: 1, Value: 8}, {ModelID: 1, DimensionID: 2, Value: 10},
+			{ModelID: 2, DimensionID: 1, Value: 6},
+			{ModelID: 4, DimensionID: 3, Value: 9},
+		},
+		Skips:         []Skip{{ModelID: 2, DimensionID: 3}},
+		SkipPolicy:    ImputationPolicy{Mode: ImputeExclude},
+		UnratedPolicy: ImputationPolicy{Mode: ImputeMeanPct, Percent: 60},
+	})
+	if _, ok := res.SkipMedians[1]; ok {
+		t.Fatalf("exclude skip policy must omit SkipMedians key: %+v", res.SkipMedians)
+	}
+	if !closeEnough(res.UnratedValues[2], 60) {
+		t.Fatalf("unrated 60%% mean of d2(100) = %v, want 60", res.UnratedValues[2])
+	}
+	// partial: d1=60 (w60), d2 unrated=60 (w40) => composite 60; unrated & zero-only stay nil/0!
+	if r := skipRow(t, res, "partial"); r.Score == nil || !closeEnough(*r.Score, 60) || r.Rank != 2 {
+		t.Fatalf("partial = %+v", r)
+	}
+	for _, slug := range []string{"unrated", "zero-only"} {
+		if r := skipRow(t, res, slug); r.Score != nil || r.Rank != 0 {
+			t.Fatalf("%s must remain unranked/nil under unrated imputation: %+v", slug, r)
 		}
 	}
 
-	// Without candidates the imputed value is 0 and the weight still counts.
+	// No candidates and all-zero dimension impute 0 without NaN/Inf.
+	zeroRes := Compute(Input{
+		Dimensions:    dims(100),
+		Models:        []Model{{ID: 1, Slug: "a", Name: "A"}, {ID: 2, Slug: "b", Name: "B"}},
+		Scores:        []Score{{ModelID: 1, DimensionID: 1, Value: 0}},
+		Skips:         []Skip{{ModelID: 2, DimensionID: 1}},
+		SkipPolicy:    ImputationPolicy{Mode: ImputeMeanPct, Percent: 80},
+		UnratedPolicy: ImputationPolicy{Mode: ImputeMedianPct, Percent: 50},
+	})
+	if zeroRes.SkipMedians[1] != 0 || zeroRes.UnratedValues[1] != 0 {
+		t.Fatalf("all-zero dimension must impute 0: skip=%v unrated=%v", zeroRes.SkipMedians[1], zeroRes.UnratedValues[1])
+	}
 	empty := Compute(Input{
 		Dimensions: fixedDims(100, 100),
 		Models:     []Model{{ID: 1, Slug: "a", Name: "A"}},
 		Skips:      []Skip{{ModelID: 1, DimensionID: 1}},
 	})
-	if empty.SkipMedians[1] != 0 {
-		t.Fatalf("no candidates must impute 0, got %v", empty.SkipMedians[1])
-	}
-	if row := empty.Rows[0]; row.Score == nil || *row.Score != 0 || row.ScoredCount != 0 {
-		t.Fatalf("skip without candidates = %+v", row)
+	if empty.SkipMedians[1] != 0 || empty.Rows[0].Score == nil || *empty.Rows[0].Score != 0 {
+		t.Fatalf("skip without candidates = %+v", empty)
 	}
 }

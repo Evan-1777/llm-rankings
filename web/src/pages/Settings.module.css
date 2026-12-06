@@ -230,6 +230,15 @@
   -webkit-box-orient: vertical;
 }
 
+.policyMeta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
 .weight {
   font-family: var(--font-mono);
   font-size: 14px;

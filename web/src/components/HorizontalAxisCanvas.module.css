@@ -48,8 +48,12 @@
 }
 
 .viewBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
   min-height: 30px;
-  padding: 4px 10px;
+  padding: 4px 8px;
   border: 1px solid var(--rule);
   background: var(--surface);
   font-family: var(--font-mono);
@@ -99,10 +103,40 @@
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 0;
-  height: 34px;
+  height: 30px;
   cursor: crosshair;
   z-index: 3;
+}
+
+.pctLayer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.pctItem {
+  position: absolute;
+  transform: translateX(-50%);
+  height: 18px;
+  line-height: 18px;
+  padding: 0 3px;
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+  white-space: nowrap;
+  transition: opacity 130ms var(--ease), color 130ms var(--ease);
+}
+
+.pctItemFocus {
+  color: var(--signal);
+  font-weight: 700;
+}
+
+.pctItemDimmed {
+  opacity: 0.28;
 }
 
 .brushBox {
@@ -176,7 +210,7 @@
 
 .nodeHighlighted {
   border-color: var(--signal);
-  background: var(--signal-soft);
+  background: color-mix(in srgb, var(--signal) 8%, #ffffff);
   z-index: 8;
 }
 
@@ -279,9 +313,14 @@
 }
 
 @media (max-width: 960px) {
+  .viewActions {
+    flex-wrap: nowrap;
+  }
+
   .viewBtn {
-    min-height: 44px;
-    padding: 6px 12px;
+    min-width: 34px;
+    min-height: 34px;
+    padding: 4px;
   }
 
   .edgePill {

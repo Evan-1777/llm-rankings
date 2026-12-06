@@ -25,7 +25,7 @@ import {
   type AxisState,
 } from "../domain/axisEdit";
 import type { QuickEditCell } from "../domain/quickEdit";
-import { formatDimension, formatScore } from "../domain/ranking";
+import { formatDimension, formatScore, formatSkipRefLabel } from "../domain/ranking";
 import { useAsyncData } from "../hooks/useAsyncData";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
 import { useSession } from "../session/SessionProvider";
@@ -148,12 +148,24 @@ export function DimensionAxis() {
   );
   modelMetaRef.current = modelMeta;
 
+  const retainedSkippedMax = useMemo(() => {
+    if (!dimension) return null;
+    const key = String(dimension.id);
+    let max = -1;
+    for (const model of models) {
+      if (!axisState.skips[model.slug]) continue;
+      const value = model.scores[key];
+      if (value != null && Number.isFinite(value) && value >= 0 && value > max) max = value;
+    }
+    return max >= 0 ? max : null;
+  }, [axisState.skips, dimension, models]);
+
   const preview = useMemo(() => {
     if (!dimension || models.length === 0) {
-      return { rows: [], bySlug: {}, skipMedian: 0, effectiveBaselineMax: dimension?.effectiveBaselineMax ?? null };
+      return { rows: [], bySlug: {}, skipMedian: null, unratedValue: null, effectiveBaselineMax: dimension?.effectiveBaselineMax ?? null };
     }
-    return previewDimensionImpact(models, dimensions, dimension.id, axisState);
-  }, [axisState, dimension, dimensions, models]);
+    return previewDimensionImpact(models, dimensions, dimension.id, axisState, data?.edition);
+  }, [axisState, data?.edition, dimension, dimensions, models]);
 
   const changes = useMemo(
     () => (dimension ? collectAxisChanges(axisState, baseline, dimension.id) : []),
@@ -514,7 +526,10 @@ export function DimensionAxis() {
           modelBySlug={modelBySlug}
           modelMeta={modelMeta}
           effectiveBaselineMax={preview.effectiveBaselineMax}
+          configuredBaselineMax={dimension.baselineMax}
+          retainedSkippedMax={retainedSkippedMax}
           skipMedian={preview.skipMedian}
+          imputation={data?.edition}
           saving={saving}
           selectedSlug={selectedSlug}
           hoveredSlug={hoveredSlug}
@@ -532,6 +547,8 @@ export function DimensionAxis() {
           axisRank={selectedSlug ? axisRanks[selectedSlug] ?? null : null}
           modelBySlug={modelBySlug}
           modelMeta={modelMeta}
+          effectiveBaselineMax={preview.effectiveBaselineMax}
+          configuredBaselineMax={dimension.baselineMax}
           saving={saving}
           onApplyState={pushState}
           onToggleAnchor={(slug) => pushState(toggleAnchor(axisState, slug))}
@@ -661,7 +678,9 @@ export function DimensionAxis() {
               <span className={styles.dockMeta}>
                 {dimension.weight === 0
                   ? "权重 0 · 不参与综合分"
-                  : `跳过中位 ${preview.skipMedian.toFixed(1)}`}
+                  : preview.skipMedian == null
+                    ? "Skip 不计入"
+                    : `${formatSkipRefLabel(data?.edition)} ${preview.skipMedian.toFixed(1)}`}
               </span>
             </div>
 

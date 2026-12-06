@@ -5,14 +5,19 @@ import {
   boardColumns,
   columnValue,
   composite,
+  computeImputedValue,
+  defaultEditionImputation,
   dimensionKey,
   dimensionMax,
   dimensionRanks,
   formatDimension,
+  formatEditionPolicySummary,
   formatScore,
+  formatSkipRefLabel,
   GROUP_COLORS,
   groupKey,
   groupValue,
+  hasWeightedParticipation,
   previewRanking,
   resolveBaselines,
   sortRows,
@@ -478,5 +483,59 @@ test("group sort keys order by group value and keep hidden rows last", () => {
     sortRows(skipRows, dimensionKey(3), "desc", options).map((item) => item.slug),
     ["alpha", "charlie", "bravo", "delta", "echo"],
   );
+});
+
+test("imputation helpers, anti-pollution and group sorting work across policies", () => {
+  // Standard median (odd/even) and arithmetic mean.
+  assert.equal(computeImputedValue([10, 40, 20], "median_pct", 60), 12);
+  assert.equal(computeImputedValue([10, 40, 20, 30], "median_pct", 50), 12.5);
+  assert.equal(computeImputedValue([10, 20, 30], "mean_pct", 80), 16);
+  assert.equal(computeImputedValue([10, 20], "exclude", 60), null);
+  assert.equal(computeImputedValue([], "mean_pct", 50), 0);
+
+  assert.equal(formatSkipRefLabel({ skipPolicy: "mean_pct", skipPercent: 75 }), "Skip 75% 均数");
+  assert.equal(formatSkipRefLabel({ skipPolicy: "exclude", skipPercent: 0 }), "Skip 不计入");
+  assert.equal(formatEditionPolicySummary(defaultEditionImputation()), "Skip 60% 中位数 · 未评分 不计入");
+
+  // Anti-pollution: unparticipating or zero-weight-only models always stay unrated even when unratedValue != null.
+  const dims: Dimension[] = [
+    { id: 1, name: "Reasoning", weight: 50, groupName: "Core", baselineMax: 10, skipMedian: null, unratedValue: 40 },
+    { id: 2, name: "Coding", weight: 50, groupName: "Core", baselineMax: 10, skipMedian: null, unratedValue: 30 },
+    { id: 3, name: "NotesWeight0", weight: 0, baselineMax: 10, skipMedian: null, unratedValue: null },
+  ];
+  const baselines = resolveBaselines(dims, [{ "1": 8, "2": 6 }]);
+  const board = boardColumns(dims);
+  assert.equal(hasWeightedParticipation(dims, { "3": 10 }, []), false);
+  assert.equal(composite(dims, { "3": 10 }, baselines, []).score, null);
+  assert.equal(groupValue(board.groups[0], { "3": 10 }, baselines, [], dims), null);
+
+  // Participating model gets unratedValue on missing dim 2, reconciling groupValue with composite; skip=exclude drops skipped dim 1.
+  const partComp = composite(dims, { "1": 8 }, baselines, []);
+  assert.equal(partComp.score?.toFixed(2), "55.00"); // (80 + 30) / 2
+  assert.equal(groupValue(board.groups[0], { "1": 8 }, baselines, [], dims)?.toFixed(2), "55.00");
+  assert.equal(composite(dims, { "2": 6 }, baselines, [1]).score?.toFixed(2), "60.00"); // dim 1 excluded, dim 2=60
+
+  // Group sorting passes dimensions so unparticipating model stays last instead of sorting by unratedValue.
+  const rowsForSort: RankRow[] = [
+    row("ghost", null, null, { "3": 9 }),
+    row("starter", 55, 1, { "1": 8 }),
+  ];
+  assert.deepEqual(
+    sortRows(rowsForSort, groupKey("Core"), "desc", { groups: board.groups, baselines, dimensions: dims }).map((r) => r.slug),
+    ["starter", "ghost"],
+  );
+
+  // previewRanking with imputation recomputes skipMedian & unratedValue under full snapshot.
+  const fullPreview = previewRanking(
+    [row("a", 80, 1, { "1": 8, "2": 6 }), { ...row("b", null, null, {}), skips: [1] }],
+    dims,
+    "b",
+    { 2: 8 },
+    undefined,
+    [1],
+    { skipPolicy: "exclude", skipPercent: 0, unratedPolicy: "mean_pct", unratedPercent: 50 },
+  );
+  assert.equal(fullPreview.score, 80); // dim 1 excluded, dim 2 rated 8 -> 80
+  assert.equal(fullPreview.rank, 1);
 });
 

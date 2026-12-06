@@ -21,10 +21,23 @@ export interface Dimension {
   updatedAt: string;
 }
 
+export type ImputationMode = "exclude" | "median_pct" | "mean_pct";
+
+export interface EditionImputation {
+  skipPolicy: ImputationMode;
+  skipPercent: number;
+  unratedPolicy: ImputationMode;
+  unratedPercent: number;
+}
+
 export interface EditionInput {
   name: string;
   slug: string;
   rankingNotes?: string;
+  skipPolicy?: ImputationMode;
+  skipPercent?: number;
+  unratedPolicy?: ImputationMode;
+  unratedPercent?: number;
 }
 
 export interface EditionPatch {
@@ -32,6 +45,10 @@ export interface EditionPatch {
   rankingNotes?: string;
   published?: boolean;
   isDefault?: boolean;
+  skipPolicy?: ImputationMode;
+  skipPercent?: number;
+  unratedPolicy?: ImputationMode;
+  unratedPercent?: number;
 }
 
 export interface EditionCopyInput {
@@ -77,8 +94,10 @@ export interface RankingDimension {
   groupName: string;
   baselineMax: number | null;
   effectiveBaselineMax: number | null;
-  /** Converted value a skip contributes to the composite; null for text columns. */
+  /** Converted value a skip contributes to the composite; null when excluded or text. */
   skipMedian: number | null;
+  /** Converted value an unrated dimension contributes to a participating model; null when excluded or text. */
+  unratedValue: number | null;
 }
 
 export interface RankingModel {
@@ -103,6 +122,10 @@ export interface Edition {
   isDefault: boolean;
   position: number;
   rankingNotes: string;
+  skipPolicy: ImputationMode;
+  skipPercent: number;
+  unratedPolicy: ImputationMode;
+  unratedPercent: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -161,8 +184,10 @@ export interface ModelDimension {
   value: number | null;
   baselineMax: number | null;
   effectiveBaselineMax: number | null;
-  /** Converted value a skip contributes to the composite; null for text columns. */
+  /** Converted value a skip contributes to the composite; null when excluded or text. */
   skipMedian: number | null;
+  /** Converted value an unrated dimension contributes to a participating model; null when excluded or text. */
+  unratedValue: number | null;
   text?: string;
   note?: string;
 }

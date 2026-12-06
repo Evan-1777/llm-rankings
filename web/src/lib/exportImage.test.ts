@@ -14,12 +14,16 @@ const TEST_EDITION: Edition = {
   isDefault: true,
   position: 1,
   rankingNotes: "",
+  skipPolicy: "median_pct",
+  skipPercent: 60,
+  unratedPolicy: "exclude",
+  unratedPercent: 0,
   createdAt: "2026-11-12T00:00:00Z",
   updatedAt: "2026-11-12T00:00:00Z",
 };
 
 function dimension(id: number, weight: number, groupName = ""): RankingDimension {
-  return { id, name: `维度 ${id}`, weight, groupName, baselineMax: null, effectiveBaselineMax: null, skipMedian: 0 };
+  return { id, name: `维度 ${id}`, weight, groupName, baselineMax: null, effectiveBaselineMax: null, skipMedian: 0, unratedValue: null };
 }
 
 test("layout keeps every enabled column in board order", () => {
@@ -121,7 +125,7 @@ test("numeric columns draw header, values and Skip on one right anchor", () => {
 
 /** Group members carry fixed baselines so the exported group value is a real number. */
 function groupedDimension(id: number, weight: number, groupName: string, baseline: number): RankingDimension {
-  return { id, name: `维度 ${id}`, weight, groupName, baselineMax: baseline, effectiveBaselineMax: baseline, skipMedian: 0 };
+  return { id, name: `维度 ${id}`, weight, groupName, baselineMax: baseline, effectiveBaselineMax: baseline, skipMedian: 0, unratedValue: null };
 }
 
 test("group column draws its value in the dimension format on the same anchor", () => {
@@ -271,4 +275,25 @@ test("layout widens instead of clipping many columns", () => {
   assert.ok(layout.width > 1200);
   const last = layout.columns[layout.columns.length - 1];
   assert.ok(last.x + last.width <= layout.width);
+});
+
+test("export draws dynamic edition imputation summary and excludes unparticipating group values", () => {
+  const dims = [
+    { ...groupedDimension(1, 50, "通用", 10), unratedValue: 40 },
+    { ...groupedDimension(2, 50, "通用", 10), unratedValue: 40 },
+  ];
+  const rankings: Rankings = {
+    edition: { ...TEST_EDITION, skipPolicy: "mean_pct", skipPercent: 75, unratedPolicy: "mean_pct", unratedPercent: 50 },
+    totalWeight: 100,
+    updatedAt: null,
+    dimensions: dims,
+    models: [
+      { slug: "ghost", name: "Ghost", vendor: "V", hidden: false, score: null, rank: null, scoredCount: 0, scores: {}, skips: [] },
+    ],
+  };
+  const { canvas, drawn } = recorder();
+  renderExportCanvas(canvas, rankings, ACTUAL, new Date("2026-11-12T00:00:00Z"));
+  assert.ok(drawn.some((item) => item.text.includes("Skip 75% 平均数 · 未评分 50% 平均数")));
+  // ghost is unparticipating so group cell renders dash instead of 40.0
+  assert.ok(!drawn.some((item) => item.text === "40.0"));
 });

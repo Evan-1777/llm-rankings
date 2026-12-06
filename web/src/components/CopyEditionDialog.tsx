@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, errorMessage } from "../api/client";
 import type { EditionSummary } from "../api/types";
+import { formatEditionPolicySummary } from "../domain/ranking";
 import { slugFromName } from "../lib/format";
 import { Button } from "./Button";
 import { Dialog, DialogHeader } from "./Dialog";
@@ -166,6 +167,9 @@ export function CopyEditionDialog({ open, source, onClose, onSaved }: CopyEditio
               />
               带入已有评分、跳过与文字（需同时勾选维度与名单）
             </label>
+            <p className={styles.policySummary}>
+              继承策略：{formatEditionPolicySummary(source)}
+            </p>
             <p className={ui.hint}>复制产物默认处于未公开草稿态并排在最新位。</p>
 
             {saveError ? (

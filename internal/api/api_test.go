@@ -206,6 +206,7 @@ type rankingOutput struct {
 		BaselineMax          *float64 `json:"baselineMax"`
 		EffectiveBaselineMax *float64 `json:"effectiveBaselineMax"`
 		SkipMedian           *float64 `json:"skipMedian"`
+		UnratedValue         *float64 `json:"unratedValue"`
 	} `json:"dimensions"`
 	Models []struct {
 		Slug        string             `json:"slug"`
@@ -1767,5 +1768,139 @@ func TestEditionManagementAndIsolation(t *testing.T) {
 	code, body, _ = e.do(t, e.admin, http.MethodGet, "/api/models", nil, nil)
 	if code != http.StatusOK || !strings.Contains(string(body), `"slug":"m1"`) || !strings.Contains(string(body), `"slug":"m2"`) {
 		t.Fatalf("deleting edition must keep global models = %d %s", code, body)
+	}
+}
+
+func TestPerEditionImputationPolicyIsolationCopyAndExport(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+
+	// Validation: invalid mode, out-of-range percent, and POST pct mode missing percent.
+	for _, tc := range []struct {
+		payload map[string]any
+		wantKey string
+	}{
+		{map[string]any{"name": "Bad1", "slug": "bad1", "skipPolicy": "bogus", "skipPercent": 60}, `"skipPolicy"`},
+		{map[string]any{"name": "Bad2", "slug": "bad2", "unratedPolicy": "mean_pct", "unratedPercent": 101}, `"unratedPercent"`},
+		{map[string]any{"name": "Bad3", "slug": "bad3", "unratedPolicy": "mean_pct"}, `"unratedPercent"`},
+	} {
+		code, body, _ := e.do(t, e.admin, http.MethodPost, "/api/editions", tc.payload, nil)
+		if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), tc.wantKey) {
+			t.Fatalf("post validation %+v = %d %s, want 422 %s", tc.payload, code, body, tc.wantKey)
+		}
+	}
+
+	// Create v1 (default 60% median skip, exclude unrated) and v2 (80% mean skip, 50% median unrated).
+	createEdition(t, e, "v1", "第 1 期", true, true)
+	code, body, _ := e.do(t, e.admin, http.MethodPost, "/api/editions", map[string]any{
+		"name": "第 2 期", "slug": "v2", "skipPolicy": "exclude", "unratedPolicy": "exclude",
+	}, nil)
+	if code != http.StatusCreated {
+		t.Fatalf("create v2 = %d %s", code, body)
+	}
+	// Policy-only PATCH must pass empty-patch guard and apply new rules.
+	code, body, _ = e.do(t, e.admin, http.MethodPatch, "/api/editions/v2", map[string]any{
+		"published": true, "skipPolicy": "mean_pct", "skipPercent": 80, "unratedPolicy": "median_pct", "unratedPercent": 50,
+	}, nil)
+	if code != http.StatusOK || !strings.Contains(string(body), `"skipPolicy":"mean_pct"`) {
+		t.Fatalf("patch v2 policy = %d %s", code, body)
+	}
+
+	// Seed identical dimensions & scores in v1 and v2; include an unrated model + zero-weight-only model.
+	for _, m := range []struct{ slug, name string }{{"a", "Alpha"}, {"b", "Beta"}, {"u", "Unrated"}, {"z", "ZeroOnly"}} {
+		createModel(t, e, m.slug, m.name)
+	}
+	seedEdition := func(slug string) {
+		var d1, d2, d0 int64
+		for _, spec := range []struct {
+			name   string
+			weight int
+			out    *int64
+		}{
+			{"Reasoning", 60, &d1}, {"Coding", 40, &d2}, {"Notes", 0, &d0},
+		} {
+			code, body, _ := e.do(t, e.admin, http.MethodPost, "/api/dimensions", map[string]any{
+				"editionSlug": slug, "name": spec.name, "weight": spec.weight, "baselineMax": 10,
+			}, nil)
+			if code != http.StatusCreated {
+				t.Fatalf("create dim %s/%s = %d %s", slug, spec.name, code, body)
+			}
+			var d struct {
+				ID int64 `json:"id"`
+			}
+			_ = json.Unmarshal(body, &d)
+			*spec.out = d.ID
+		}
+		_, _, _ = e.do(t, e.admin, http.MethodPut, "/api/editions/"+slug+"/models", map[string]any{
+			"add": []string{"a", "b", "u", "z"},
+		}, nil)
+		_, _, _ = e.do(t, e.admin, http.MethodPut, "/api/models/a/scores/"+itoa(d1), map[string]any{"value": 8}, nil)
+		_, _, _ = e.do(t, e.admin, http.MethodPut, "/api/models/a/scores/"+itoa(d2), map[string]any{"value": 10}, nil)
+		_, _, _ = e.do(t, e.admin, http.MethodPut, "/api/models/b/scores/"+itoa(d1), map[string]any{"value": 6}, nil)
+		_, _, _ = e.do(t, e.admin, http.MethodPut, "/api/models/b/skips/"+itoa(d2), nil, nil)
+		_, _, _ = e.do(t, e.admin, http.MethodPut, "/api/models/z/scores/"+itoa(d0), map[string]any{"value": 9}, nil)
+	}
+	seedEdition("v1")
+	seedEdition("v2")
+
+	// v1: d2 skipMedian=60, unratedValue=null; Beta = (0.6*60 + 0.4*60) = 60.
+	code, body1, _ := e.do(t, e.anon, http.MethodGet, "/api/rankings?edition=v1", nil, nil)
+	if code != http.StatusOK || !strings.Contains(string(body1), `"unratedValue":null`) {
+		t.Fatalf("v1 rankings = %d %s", code, body1)
+	}
+	var r1 rankingOutput
+	_ = json.Unmarshal(body1, &r1)
+	// v2: d2 mean 100 * 80% = 80; Beta = (0.6*60 + 0.4*80) = 68; u & z remain unranked!
+	code, body2, _ := e.do(t, e.anon, http.MethodGet, "/api/rankings?edition=v2", nil, nil)
+	if code != http.StatusOK {
+		t.Fatalf("v2 rankings = %d %s", code, body2)
+	}
+	var r2 rankingOutput
+	_ = json.Unmarshal(body2, &r2)
+
+	findRow := func(out rankingOutput, slug string) (float64, bool, *int) {
+		for _, m := range out.Models {
+			if m.Slug == slug {
+				if m.Score == nil {
+					return 0, false, m.Rank
+				}
+				return *m.Score, true, m.Rank
+			}
+		}
+		t.Fatalf("missing %s", slug)
+		return 0, false, nil
+	}
+	if s1, ok1, _ := findRow(r1, "b"); !ok1 || math.Abs(s1-60) > 1e-6 {
+		t.Fatalf("v1 beta = %v, want 60", s1)
+	}
+	if s2, ok2, _ := findRow(r2, "b"); !ok2 || math.Abs(s2-68) > 1e-6 {
+		t.Fatalf("v2 beta = %v, want 68", s2)
+	}
+	for _, slug := range []string{"u", "z"} {
+		if _, ok, rank := findRow(r2, slug); ok || rank != nil {
+			t.Fatalf("v2 %s must stay unrated/unranked, got ok=%v rank=%v", slug, ok, rank)
+		}
+	}
+
+	// Policy-only PATCH to exclude skip -> skipMedian becomes null in rankings & model detail.
+	code, body, _ = e.do(t, e.admin, http.MethodPatch, "/api/editions/v2", map[string]any{"skipPolicy": "exclude"}, nil)
+	if code != http.StatusOK || !strings.Contains(string(body), `"skipPolicy":"exclude"`) {
+		t.Fatalf("patch skip exclude = %d %s", code, body)
+	}
+	code, detailBody, _ := e.do(t, e.admin, http.MethodGet, "/api/models/b?edition=v2", nil, nil)
+	if code != http.StatusOK || !strings.Contains(string(detailBody), `"skipMedian":null`) || !strings.Contains(string(detailBody), `"unratedValue":`) {
+		t.Fatalf("v2 model detail = %d %s", code, detailBody)
+	}
+
+	// Copy v2 -> v3 inherits policy, and /api/export preserves all editions' policies.
+	code, copyBody, _ := e.do(t, e.admin, http.MethodPost, "/api/editions/v2/copy", map[string]any{
+		"name": "第 3 期", "slug": "v3", "copyDimensions": true, "copyModels": true,
+	}, nil)
+	if code != http.StatusCreated || !strings.Contains(string(copyBody), `"skipPolicy":"exclude"`) || !strings.Contains(string(copyBody), `"unratedPercent":50`) {
+		t.Fatalf("copy v3 policy = %d %s", code, copyBody)
+	}
+	code, expBody, _ := e.do(t, e.admin, http.MethodGet, "/api/export", nil, nil)
+	if code != http.StatusOK || !strings.Contains(string(expBody), `"unratedPolicy": "median_pct"`) || !strings.Contains(string(expBody), `"skipPercent": 60`) {
+		t.Fatalf("export policies = %d %s", code, expBody)
 	}
 }

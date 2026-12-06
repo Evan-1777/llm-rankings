@@ -7,6 +7,7 @@ import {
   getAxisGaps,
   getRippleSide,
   parseAxisNumber,
+  placeModelAtScore,
   placeModelOnAxis,
   previewDimensionImpact,
   removeModelFromAxis,
@@ -269,8 +270,8 @@ test("diff changes, partial commit progression and unskip restoration", () => {
 
 test("live preview aligns EffectiveBaselines, 60% skipMedian and hidden exclusion", () => {
   const dims: RankingDimension[] = [
-    { id: 1, name: "Coding", weight: 50, groupName: "", baselineMax: null, effectiveBaselineMax: 10, skipMedian: 80 },
-    { id: 2, name: "Writing", weight: 50, groupName: "", baselineMax: 10, effectiveBaselineMax: 10, skipMedian: 0 },
+    { id: 1, name: "Coding", weight: 50, groupName: "", baselineMax: null, effectiveBaselineMax: 10, skipMedian: 80, unratedValue: null },
+    { id: 2, name: "Writing", weight: 50, groupName: "", baselineMax: 10, effectiveBaselineMax: 10, skipMedian: 0, unratedValue: null },
   ];
   const models = [
     makeModel("m1", { "1": 10, "2": 8 }),
@@ -282,16 +283,41 @@ test("live preview aligns EffectiveBaselines, 60% skipMedian and hidden exclusio
   ];
   let { state } = createAxisState(models, 1);
   // Raise m1 to 25 (overrides baseline to 25). Active dim-1 non-skipped scores: [6, 8, 25] -> converted [24, 32, 100].
-  // floor(3 * 0.6) = index 1 -> 32.
+  // Standard median = 32 -> 60% = 19.2.
   const updated = updateNodeScore(state, "m1", 25, metaOf(models));
   assert.equal(updated.ok, true);
   if (updated.ok) state = updated.state;
 
   const preview = previewDimensionImpact(models, dims, 1, state);
   assert.equal(preview.effectiveBaselineMax, 25);
-  assert.equal(preview.skipMedian, 32);
+  assert.equal(preview.skipMedian, 19.2);
   assert.equal(preview.bySlug.hid.afterRank, null);
-  assert.equal(preview.bySlug.m3.afterScore, (32 + 80) / 2);
+  assert.equal(preview.bySlug.m3.afterScore, (19.2 + 80) / 2);
   assert.equal(preview.bySlug.m1.afterRank, 1);
   assert.equal(preview.rows[preview.rows.length - 1].slug, "hid");
+
+  // Also test exclude skip + 50% mean unrated policy driving an initially unrated model once rated.
+  const dimsUnrated: RankingDimension[] = [
+    { id: 1, name: "Coding", weight: 50, groupName: "", baselineMax: 10, effectiveBaselineMax: 10, skipMedian: null, unratedValue: 40 },
+    { id: 2, name: "Writing", weight: 50, groupName: "", baselineMax: 10, effectiveBaselineMax: 10, skipMedian: null, unratedValue: 40 },
+  ];
+  const modelsUnrated = [
+    makeModel("m1", { "1": 10, "2": 8 }),
+    makeModel("m2", { "1": 6, "2": 8 }),
+    makeModel("m3", {}, { skips: [1] }),
+    makeModel("u1", {}),
+  ];
+  let { state: uState } = createAxisState(modelsUnrated, 1);
+  uState = placeModelAtScore(uState, "u1", 8, metaOf(modelsUnrated));
+  const uPreview = previewDimensionImpact(modelsUnrated, dimsUnrated, 1, uState, {
+    skipPolicy: "exclude",
+    skipPercent: 0,
+    unratedPolicy: "mean_pct",
+    unratedPercent: 50,
+  });
+  // m1=100, m2=60, u1=80 -> mean=80 -> 50% = 40; m3 has dim 1 skipped(excluded) and dim 2 unrated(40).
+  assert.equal(uPreview.skipMedian, null);
+  assert.equal(uPreview.unratedValue, 40);
+  assert.equal(uPreview.bySlug.u1.afterScore, (80 + 40) / 2);
+  assert.equal(uPreview.bySlug.m3.afterScore, 40);
 });

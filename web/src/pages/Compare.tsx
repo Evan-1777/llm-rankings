@@ -10,7 +10,7 @@ import { PageHeading } from "../components/PageHeading";
 import { EmptyState, ErrorState, PageLoading } from "../components/States";
 import { useToast } from "../components/Toast";
 import ui from "../components/ui.module.css";
-import { dimensionMax } from "../domain/ranking";
+import { dimensionMax, formatEditionPolicySummary } from "../domain/ranking";
 import { useAsyncData } from "../hooks/useAsyncData";
 import { dimensionScoreRanges, displayScoreLabel, formatDisplayScore, scoreMax, scoreRange } from "../lib/scoreEmphasis";
 import { monthKicker } from "../lib/format";
@@ -189,7 +189,7 @@ export function Compare() {
             </tbody>
           </table>
         </div>
-        <p className={styles.tableFoot}>跳过维度按该维度 60% 中位分计入总分，不参与该维度名次</p>
+        <p className={styles.tableFoot}>{formatEditionPolicySummary(data?.edition)}，跳过维度不参与该维度名次</p>
 
         <div className={styles.cards}>
           {selected.map((model) => (

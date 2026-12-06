@@ -31,6 +31,46 @@
   align-items: center;
   gap: 8px;
   flex: none;
+  flex-wrap: wrap;
+}
+
+.viewSwitch {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+}
+
+.viewSwitchBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 30px;
+  border: 0;
+  border-right: 1px solid var(--rule);
+  background: transparent;
+  color: var(--ink-3);
+  transition: background-color 120ms var(--ease), color 120ms var(--ease);
+}
+
+.viewSwitchBtn:last-child {
+  border-right: 0;
+}
+
+.viewSwitchBtn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.viewSwitchActive {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.viewSwitchActive:hover {
+  background: var(--ink);
+  color: var(--paper);
 }
 
 .tableWrap {

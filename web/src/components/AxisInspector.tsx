@@ -10,6 +10,7 @@ import {
   type AxisMutationResult,
   type AxisState,
 } from "../domain/axisEdit";
+import { formatConvertedPercent } from "../domain/axisLayout";
 import { formatDimension } from "../domain/ranking";
 import { Button, IconButton } from "./Button";
 import { Icon } from "./Icons";
@@ -21,6 +22,8 @@ export interface AxisInspectorProps {
   axisRank: number | null;
   modelBySlug: Record<string, RankingModel>;
   modelMeta: AxisModelMeta;
+  effectiveBaselineMax?: number | null;
+  configuredBaselineMax?: number | null;
   saving: boolean;
   onApplyState: (next: AxisState) => void;
   onToggleAnchor: (slug: string) => void;
@@ -39,6 +42,8 @@ export function AxisInspector({
   axisRank,
   modelBySlug,
   modelMeta,
+  effectiveBaselineMax = null,
+  configuredBaselineMax = null,
   saving,
   onApplyState,
   onToggleAnchor,
@@ -188,6 +193,13 @@ export function AxisInspector({
 
   const leftSide = deltas.leftSlug != null ? getRippleSide(axisState, idx) : null;
   const rightSide = deltas.rightSlug != null && idx - 1 >= 0 ? getRippleSide(axisState, idx - 1) : null;
+  const parsedInput = parseAxisNumber(scoreText);
+  const activeScore = parsedInput != null ? parsedInput : score;
+  const liveBaseline =
+    configuredBaselineMax != null && Number.isFinite(configuredBaselineMax) && configuredBaselineMax > 0
+      ? configuredBaselineMax
+      : Math.max(effectiveBaselineMax ?? 0, activeScore);
+  const livePctLabel = formatConvertedPercent(activeScore, liveBaseline);
 
   return (
     <section className={styles.panel} aria-label={`${model?.name ?? selectedSlug} 精调面板`}>
@@ -229,8 +241,11 @@ export function AxisInspector({
         <div className={styles.controlGroup}>
           <div className={styles.controlHead}>
             <span className={styles.controlTitle}>精确分值</span>
-            <span className={styles.controlHint}>
-              {isAnchored ? "整轴同步平移" : "方向键 ←/→ 微调"}
+            <span className={styles.controlHeadMeta}>
+              <span className={styles.pctBadge}>占比 {livePctLabel}</span>
+              <span className={styles.controlHint}>
+                {isAnchored ? "整轴同步平移" : "方向键 ←/→ 微调"}
+              </span>
             </span>
           </div>
           <div className={styles.stepperRow}>

@@ -33,8 +33,62 @@ type Score struct {
 	Value       float64
 }
 
-// Skip marks a dimension a model does not use. The composite score imputes the
-// dimension's 60th-percentile value instead of a stored rating.
+// ImputationMode determines how skipped or unrated dimensions are converted.
+type ImputationMode string
+
+const (
+	ImputeExclude   ImputationMode = "exclude"
+	ImputeMedianPct ImputationMode = "median_pct"
+	ImputeMeanPct   ImputationMode = "mean_pct"
+)
+
+// ImputationPolicy configures an imputation mode and its 0–100 percentage multiplier.
+type ImputationPolicy struct {
+	Mode    ImputationMode
+	Percent float64
+}
+
+// DefaultSkipPolicy returns the legacy default skip policy (60% of standard median).
+func DefaultSkipPolicy() ImputationPolicy {
+	return ImputationPolicy{Mode: ImputeMedianPct, Percent: 60}
+}
+
+// DefaultUnratedPolicy returns the default unrated policy (excluded from denominator).
+func DefaultUnratedPolicy() ImputationPolicy {
+	return ImputationPolicy{Mode: ImputeExclude, Percent: 0}
+}
+
+// ValidImputationMode reports whether mode is one of the supported imputation modes.
+func ValidImputationMode(mode string) bool {
+	switch ImputationMode(mode) {
+	case ImputeExclude, ImputeMedianPct, ImputeMeanPct:
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizePolicy(p, def ImputationPolicy) ImputationPolicy {
+	if p.Mode == "" {
+		return def
+	}
+	if !ValidImputationMode(string(p.Mode)) {
+		return def
+	}
+	if p.Mode == ImputeExclude {
+		return ImputationPolicy{Mode: ImputeExclude, Percent: 0}
+	}
+	pct := p.Percent
+	if math.IsNaN(pct) || math.IsInf(pct, 0) || pct < 0 {
+		pct = 0
+	} else if pct > 100 {
+		pct = 100
+	}
+	return ImputationPolicy{Mode: p.Mode, Percent: pct}
+}
+
+// Skip marks a dimension a model does not use. Its composite contribution is
+// governed by the edition's SkipPolicy.
 type Skip struct {
 	ModelID     int64
 	DimensionID int64
@@ -42,10 +96,12 @@ type Skip struct {
 
 // Input is the complete snapshot used for one ranking calculation.
 type Input struct {
-	Dimensions []Dimension
-	Models     []Model
-	Scores     []Score
-	Skips      []Skip
+	Dimensions    []Dimension
+	Models        []Model
+	Scores        []Score
+	Skips         []Skip
+	SkipPolicy    ImputationPolicy
+	UnratedPolicy ImputationPolicy
 }
 
 // Row is one model's computed result. DimensionScores keeps every stored
@@ -69,16 +125,19 @@ type Result struct {
 	// without any valid score are absent.
 	EffectiveBaselines map[int64]float64
 	// SkipMedians maps every numeric dimension to the converted value a skipped
-	// dimension contributes to a composite score; 0 when it has no candidate.
+	// dimension contributes to a composite score; omitted when SkipPolicy is exclude.
 	SkipMedians map[int64]float64
+	// UnratedValues maps every numeric dimension to the converted value an unrated
+	// dimension contributes to a participating model; omitted when UnratedPolicy is exclude.
+	UnratedValues map[int64]float64
 }
 
-// Compute ranks models with the single global set of dimension weights.
+// Compute ranks models with the edition's dimension weights and imputation policies.
 // Dimensions with weight 0 keep their stored values in DimensionScores but stay
-// out of the composite score and ordering. Skipped dimensions keep their weight
-// in the composite denominator and contribute the imputed median. Hidden models
-// are scored the same way, sorted after every visible model and never receive a
-// rank.
+// out of the composite score and ordering. Completely unparticipating models
+// (no rated or skipped positive-weight dimension) never receive a score or rank
+// under any unrated policy. Hidden models are scored the same way, sorted after
+// every visible model and never receive a rank.
 func Compute(in Input) Result {
 	weights := make(map[int64]int, len(in.Dimensions))
 	known := make(map[int64]bool, len(in.Dimensions))
@@ -91,9 +150,12 @@ func Compute(in Input) Result {
 		}
 	}
 
+	skipPolicy := normalizePolicy(in.SkipPolicy, DefaultSkipPolicy())
+	unratedPolicy := normalizePolicy(in.UnratedPolicy, DefaultUnratedPolicy())
 	baselines := EffectiveBaselines(in.Dimensions, in.Models, in.Scores)
 	skips := skipIndex(in.Skips)
-	medians := skipMedians(in.Dimensions, in.Models, in.Scores, skips, baselines)
+	skipMedians := imputedValues(in.Dimensions, in.Models, in.Scores, skips, baselines, skipPolicy)
+	unratedValues := imputedValues(in.Dimensions, in.Models, in.Scores, skips, baselines, unratedPolicy)
 
 	scoresByModel := make(map[int64]map[int64]float64, len(in.Models))
 	for _, sc := range in.Scores {
@@ -116,37 +178,50 @@ func Compute(in Input) Result {
 	hidden := make([]Row, 0, len(in.Models))
 	for _, m := range in.Models {
 		row := Row{Model: m, DimensionScores: map[int64]float64{}}
-		scoredWeight := 0
-		weightedSum := 0.0
+		participating := false
 		for _, dimension := range ordered {
 			value, scored := scoresByModel[m.ID][dimension.ID]
 			skipped := skips[m.ID][dimension.ID]
-			if !scored && !skipped {
-				continue
-			}
 			if scored {
 				row.DimensionScores[dimension.ID] = value
 			}
-			weight, weighted := weights[dimension.ID]
-			if !weighted {
-				continue
+			if _, weighted := weights[dimension.ID]; weighted && (scored || skipped) {
+				participating = true
 			}
-			scoredWeight += weight
-			if scored && !skipped {
-				row.ScoredCount++
+		}
+
+		scoredWeight := 0
+		weightedSum := 0.0
+		if totalWeight > 0 && participating {
+			for _, dimension := range ordered {
+				weight, weighted := weights[dimension.ID]
+				if !weighted {
+					continue
+				}
+				value, scored := scoresByModel[m.ID][dimension.ID]
+				skipped := skips[m.ID][dimension.ID]
+
+				var converted float64
+				var include bool
+				switch {
+				case skipped:
+					converted, include = skipMedians[dimension.ID]
+				case scored:
+					include = true
+					if baselines[dimension.ID] > 0 {
+						converted = value / baselines[dimension.ID] * 100
+					}
+					row.ScoredCount++
+				default:
+					converted, include = unratedValues[dimension.ID]
+				}
+				if !include {
+					continue
+				}
+				scoredWeight += weight
+				// Normalize before multiplying so finite extreme values cannot overflow.
+				weightedSum += (float64(weight) / float64(totalWeight)) * converted
 			}
-			// Convert to the percentage scale first; a skipped dimension takes
-			// the imputed median, a missing or zero baseline contributes 0,
-			// mirroring the frontend formula.
-			converted := 0.0
-			switch {
-			case skipped:
-				converted = medians[dimension.ID]
-			case baselines[dimension.ID] > 0:
-				converted = value / baselines[dimension.ID] * 100
-			}
-			// Normalize before multiplying so finite extreme values cannot overflow.
-			weightedSum += (float64(weight) / float64(totalWeight)) * converted
 		}
 		if totalWeight > 0 && scoredWeight > 0 {
 			score := weightedSum / (float64(scoredWeight) / float64(totalWeight))
@@ -172,14 +247,22 @@ func Compute(in Input) Result {
 		rows[i].Rank = rank
 	}
 
-	return Result{Rows: rows, TotalWeight: totalWeight, EffectiveBaselines: baselines, SkipMedians: medians}
+	return Result{
+		Rows:               rows,
+		TotalWeight:        totalWeight,
+		EffectiveBaselines: baselines,
+		SkipMedians:        skipMedians,
+		UnratedValues:      unratedValues,
+	}
 }
 
-// skipMedians resolves the value a skipped dimension contributes to a composite
-// score: the 60th percentile (index floor(n*0.6)) of the converted ratings from
-// every snapshot model that did not skip the dimension. A dimension without
-// candidates imputes 0 and keeps its weight.
-func skipMedians(dimensions []Dimension, models []Model, scores []Score, skips map[int64]map[int64]bool, baselines map[int64]float64) map[int64]float64 {
+// imputedValues resolves per-dimension imputed values using standard median or
+// arithmetic mean multiplied by policy.Percent / 100 over valid unskipped ratings.
+// Returns an empty map when policy.Mode is ImputeExclude.
+func imputedValues(dimensions []Dimension, models []Model, scores []Score, skips map[int64]map[int64]bool, baselines map[int64]float64, policy ImputationPolicy) map[int64]float64 {
+	if policy.Mode == ImputeExclude {
+		return map[int64]float64{}
+	}
 	inSnapshot := make(map[int64]bool, len(models))
 	for _, m := range models {
 		inSnapshot[m.ID] = true
@@ -193,22 +276,44 @@ func skipMedians(dimensions []Dimension, models []Model, scores []Score, skips m
 	}
 
 	out := make(map[int64]float64, len(dimensions))
+	factor := policy.Percent / 100
 	for _, d := range dimensions {
-		converted := make([]float64, 0, len(ratings[d.ID]))
+		vals := ratings[d.ID]
+		if len(vals) == 0 {
+			out[d.ID] = 0
+			continue
+		}
+		converted := make([]float64, 0, len(vals))
 		baseline := baselines[d.ID]
-		for _, value := range ratings[d.ID] {
+		for _, value := range vals {
 			if baseline > 0 {
 				converted = append(converted, value/baseline*100)
 			} else {
 				converted = append(converted, 0)
 			}
 		}
-		if len(converted) == 0 {
-			out[d.ID] = 0
-			continue
+		var base float64
+		switch policy.Mode {
+		case ImputeMedianPct:
+			sort.Float64s(converted)
+			n := len(converted)
+			if n%2 == 1 {
+				base = converted[n/2]
+			} else {
+				base = (converted[n/2-1] + converted[n/2]) / 2
+			}
+		case ImputeMeanPct:
+			sum := 0.0
+			for _, v := range converted {
+				sum += v
+			}
+			base = sum / float64(len(converted))
 		}
-		sort.Float64s(converted)
-		out[d.ID] = converted[len(converted)*6/10]
+		imputed := base * factor
+		if math.IsNaN(imputed) || math.IsInf(imputed, 0) {
+			imputed = 0
+		}
+		out[d.ID] = imputed
 	}
 	return out
 }

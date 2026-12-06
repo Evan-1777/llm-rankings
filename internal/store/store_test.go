@@ -29,7 +29,7 @@ func modelUpdate(m Model) ModelUpdate {
 
 func mustEdition(t *testing.T, s *Store, slug string) Edition {
 	t.Helper()
-	e, err := s.CreateEdition(context.Background(), slug, "Edition "+slug, "")
+	e, err := s.CreateEdition(context.Background(), slug, "Edition "+slug, "", DefaultEditionImputation())
 	if err != nil {
 		t.Fatalf("create edition %s: %v", slug, err)
 	}
@@ -944,6 +944,9 @@ func TestEditionsMigrationPreservesLegacyAndArchivedModels(t *testing.T) {
 	if err != nil || !ed.Published || !ed.IsDefault || ed.RankingNotes != "legacy board notes" {
 		t.Fatalf("migrated v1 = %+v, err=%v", ed, err)
 	}
+	if ed.SkipPolicy != "median_pct" || ed.SkipPercent != 60 || ed.UnratedPolicy != "exclude" || ed.UnratedPercent != 0 {
+		t.Fatalf("migrated v1 imputation = %+v", ed)
+	}
 	links, err := s.EditionModelLinks(ctx, ed.ID)
 	if err != nil || len(links) != 3 {
 		t.Fatalf("expected all 3 models (incl archived) migrated into edition_models, got %+v err=%v", links, err)
@@ -979,7 +982,12 @@ func TestEditionCRUDCopyOrderSyncAndResolve(t *testing.T) {
 	if ed, err := s.ResolveEdition(ctx, "", false); err != nil || ed != nil {
 		t.Fatalf("empty resolve anon = %+v %v", ed, err)
 	}
-	e1, err := s.CreateEdition(ctx, "v1", "Issue 1", "note 1")
+	e1, err := s.CreateEdition(ctx, "v1", "Issue 1", "note 1", EditionImputation{
+		SkipPolicy:     "mean_pct",
+		SkipPercent:    75,
+		UnratedPolicy:  "median_pct",
+		UnratedPercent: 50,
+	})
 	if err != nil || e1.Published || e1.IsDefault || e1.Position != 1 {
 		t.Fatalf("create e1 = %+v %v", e1, err)
 	}
@@ -989,10 +997,15 @@ func TestEditionCRUDCopyOrderSyncAndResolve(t *testing.T) {
 	if ed, err := s.ResolveEdition(ctx, "", true); err != nil || ed == nil || ed.Slug != "v1" {
 		t.Fatalf("draft only admin resolve = %+v %v", ed, err)
 	}
-	if _, err := s.UpdateEdition(ctx, e1.ID, e1.Name, e1.RankingNotes, false, true); !errors.Is(err, ErrInvalid) {
+	if _, err := s.UpdateEdition(ctx, e1.ID, e1.Name, e1.RankingNotes, false, true, DefaultEditionImputation()); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("draft default error = %v, want ErrInvalid", err)
 	}
-	e1, err = s.UpdateEdition(ctx, e1.ID, e1.Name, e1.RankingNotes, true, true)
+	e1, err = s.UpdateEdition(ctx, e1.ID, e1.Name, e1.RankingNotes, true, true, EditionImputation{
+		SkipPolicy:     e1.SkipPolicy,
+		SkipPercent:    e1.SkipPercent,
+		UnratedPolicy:  e1.UnratedPolicy,
+		UnratedPercent: e1.UnratedPercent,
+	})
 	if err != nil || !e1.Published || !e1.IsDefault {
 		t.Fatalf("publish+default e1 = %+v %v", e1, err)
 	}
@@ -1051,6 +1064,9 @@ func TestEditionCRUDCopyOrderSyncAndResolve(t *testing.T) {
 	if err != nil || e2.Published || e2.IsDefault || e2.Position != 1 || e2.RankingNotes != "note 1" {
 		t.Fatalf("copy e2 = %+v %v", e2, err)
 	}
+	if e2.SkipPolicy != "mean_pct" || e2.SkipPercent != 75 || e2.UnratedPolicy != "median_pct" || e2.UnratedPercent != 50 {
+		t.Fatalf("copied e2 did not inherit imputation policy: %+v", e2)
+	}
 	e2Scores, _ := s.ScoresForEdition(ctx, e2.ID)
 	e2Skips, _ := s.SkipsForEdition(ctx, e2.ID)
 	e2Texts, _ := s.TextsForEdition(ctx, e2.ID)
@@ -1069,9 +1085,18 @@ func TestEditionCRUDCopyOrderSyncAndResolve(t *testing.T) {
 		t.Fatalf("re-added m2 did not recover data: scores=%+v skips=%+v texts=%+v", m2Scores, m2Skips, m2Texts)
 	}
 
-	// Publish e2 and delete e1; default falls back to e2 and global models stay intact.
-	if _, err := s.UpdateEdition(ctx, e2.ID, e2.Name, e2.RankingNotes, true, false); err != nil {
+	// Publish e2 with an updated policy (must not mutate e1) and delete e1; default falls back to e2.
+	if _, err := s.UpdateEdition(ctx, e2.ID, e2.Name, e2.RankingNotes, true, false, EditionImputation{
+		SkipPolicy:     "exclude",
+		SkipPercent:    0,
+		UnratedPolicy:  "mean_pct",
+		UnratedPercent: 40,
+	}); err != nil {
 		t.Fatal(err)
+	}
+	e1Reloaded, err := s.EditionByID(ctx, e1.ID)
+	if err != nil || e1Reloaded.SkipPolicy != "mean_pct" || e1Reloaded.SkipPercent != 75 {
+		t.Fatalf("updating e2 mutated source e1 policy: %+v err=%v", e1Reloaded, err)
 	}
 	if err := s.ReorderEditions(ctx, []int64{e1.ID, e2.ID}); err != nil {
 		t.Fatalf("reorder editions: %v", err)

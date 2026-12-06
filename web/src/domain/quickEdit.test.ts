@@ -4,9 +4,9 @@ import { collectQuickEdit, commitQuickEdit, createQuickEdit } from "./quickEdit.
 import type { RankingDimension, RankingModel } from "../api/types.ts";
 
 const dimensions: RankingDimension[] = [
-  { id: 2, name: "Coding", weight: 30, groupName: "", baselineMax: null, effectiveBaselineMax: null, skipMedian: 0 },
-  { id: 1, name: "Reasoning", weight: 50, groupName: "", baselineMax: null, effectiveBaselineMax: null, skipMedian: 0 },
-  { id: 3, name: "Writing", weight: 20, groupName: "", baselineMax: null, effectiveBaselineMax: null, skipMedian: 0 },
+  { id: 2, name: "Coding", weight: 30, groupName: "", baselineMax: null, effectiveBaselineMax: null, skipMedian: 0, unratedValue: null },
+  { id: 1, name: "Reasoning", weight: 50, groupName: "", baselineMax: null, effectiveBaselineMax: null, skipMedian: 0, unratedValue: null },
+  { id: 3, name: "Writing", weight: 20, groupName: "", baselineMax: null, effectiveBaselineMax: null, skipMedian: 0, unratedValue: null },
 ];
 
 function model(slug: string, scores: Record<string, number>, skips: number[] = []): RankingModel {

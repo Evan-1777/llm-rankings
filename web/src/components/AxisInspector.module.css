@@ -110,6 +110,24 @@
   font-weight: 600;
 }
 
+.controlHeadMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pctBadge {
+  padding: 1px 6px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
 .controlHint {
   font-family: var(--font-mono);
   font-size: 11px;

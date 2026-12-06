@@ -1,0 +1,561 @@
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.focusNav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.backBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--ink);
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.backBtn:hover {
+  background: var(--hover);
+}
+
+.axisStrip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  min-width: 0;
+  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.axisTab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  font-size: 12px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.axisTab:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.axisTabActive {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.contextBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+}
+
+.contextIdentity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.contextRank {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.contextRankTop {
+  color: var(--signal);
+  font-weight: 700;
+}
+
+.contextName {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.contextName:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.contextVendor {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.contextScore {
+  padding: 2px 7px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.contextActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.contextActionLink,
+.contextActionBtn,
+.contextUnlockBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.contextUnlockBtn {
+  padding: 4px 8px;
+}
+
+.contextActionLink:hover,
+.contextActionBtn:hover,
+.contextUnlockBtn:hover {
+  border-color: var(--ink);
+  background: var(--hover);
+}
+
+.contextActionActive {
+  border-color: var(--signal);
+  color: var(--signal);
+  background: var(--signal-soft);
+}
+
+.cards {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.axisCard {
+  border-top: 1px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+  background: var(--surface);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.axisCardFocused {
+  border-left: 1px solid var(--rule);
+  border-right: 1px solid var(--rule);
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper);
+}
+
+.cardIdentity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.groupSwatch {
+  width: 8px;
+  height: 8px;
+  flex: none;
+}
+
+.cardTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.cardSub {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.zeroBadge {
+  padding: 1px 5px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-3);
+}
+
+.subSwitcher {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.subBtn {
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.subBtn:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.subBtnActive {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.cardControls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.rangeBadge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.zoomBadge {
+  padding: 1px 6px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.iconGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.toolBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 5px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  color: var(--ink);
+  transition: border-color 120ms var(--ease), background-color 120ms var(--ease), color 120ms var(--ease);
+}
+
+.toolBtn:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: var(--hover);
+}
+
+.toolBtn:disabled {
+  opacity: 0.4;
+}
+
+.toolBtnActive {
+  border-color: var(--signal);
+  color: var(--signal);
+  background: var(--signal-soft);
+}
+
+.canvasScroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+}
+
+.plotStage {
+  position: relative;
+  min-width: 720px;
+  user-select: none;
+}
+
+.svgLayer {
+  display: block;
+  width: 100%;
+  pointer-events: none;
+}
+
+.rulerOverlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 32px;
+  cursor: crosshair;
+  z-index: 3;
+}
+
+.brushBox {
+  position: absolute;
+  top: 0;
+  bottom: 4px;
+  background: var(--signal-soft);
+  border-left: 1px solid var(--signal);
+  border-right: 1px solid var(--signal);
+  pointer-events: none;
+}
+
+.brushLabel {
+  position: absolute;
+  top: -18px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 5px;
+  background: var(--ink);
+  color: var(--paper);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.nodeLayer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.nodeChip {
+  position: absolute;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 7px;
+  border: 1px solid var(--rule);
+  background: #ffffff;
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: opacity 120ms var(--ease), border-color 120ms var(--ease), background-color 120ms var(--ease);
+}
+
+.nodeChip:hover {
+  border-color: var(--ink);
+  z-index: 6;
+}
+
+.nodeLocked {
+  border-color: var(--signal);
+  border-left-width: 3px;
+  background: color-mix(in srgb, var(--signal) 8%, #ffffff);
+  z-index: 8;
+}
+
+.nodeHovered {
+  border-color: var(--ink);
+  background: var(--paper);
+  z-index: 7;
+}
+
+.nodeDimmed {
+  opacity: 0.28;
+}
+
+.nodeName {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  font-weight: 500;
+}
+
+.nodeScore {
+  flex: none;
+  padding: 1px 5px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.nodeScoreTone {
+  background-color: color-mix(in srgb, var(--tone-bg) var(--tone-mix), transparent);
+  text-decoration: underline;
+  text-decoration-color: var(--tone-rule);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+  text-decoration-skip-ink: none;
+}
+
+.emptyAxis {
+  position: absolute;
+  left: 50%;
+  top: 44%;
+  transform: translate(-50%, -50%);
+  padding: 6px 12px;
+  border: 1px dashed var(--rule);
+  background: var(--paper);
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.edgePillRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px;
+  border-top: 1px solid var(--rule);
+  background: var(--paper);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.edgePill {
+  padding: 3px 8px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  color: var(--ink-2);
+}
+
+.edgePill:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.offAxisStrip {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--rule);
+  background: var(--paper);
+}
+
+.offAxisGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.offAxisLabel {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-3);
+  flex: none;
+}
+
+.offAxisPills {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.offPill {
+  padding: 2px 7px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  font-size: 11px;
+  color: var(--ink-2);
+  transition: opacity 120ms var(--ease), border-color 120ms var(--ease);
+}
+
+.offPill:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.offPillLocked {
+  border-color: var(--signal);
+  color: var(--signal);
+  background: var(--signal-soft);
+}
+
+.offPillHovered {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+@media (max-width: 760px) {
+  .cardHead {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .cardControls {
+    width: 100%;
+    justify-content: space-between;
+    margin-left: 0;
+  }
+
+  .toolBtn {
+    min-width: 32px;
+    min-height: 32px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toolBtn,
+  .nodeChip,
+  .offPill {
+    transition: none;
+  }
+}

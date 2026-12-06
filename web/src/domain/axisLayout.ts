@@ -44,8 +44,12 @@ export interface HorizontalAxisLayout {
   innerWidth: number;
 }
 
+function toSteps(value: number, precision: number): number {
+  return Math.round(value * precision + (value >= 0 ? 1e-9 : -1e-9));
+}
+
 function toTenths(value: number): number {
-  return Math.round(value * 10 + (value >= 0 ? 1e-9 : -1e-9));
+  return toSteps(value, 10);
 }
 
 function fromTenths(tenths: number): number {
@@ -76,14 +80,26 @@ export function pixelXToScore(
   return viewMin + ((pixelX - padX) / innerWidth) * span;
 }
 
-export function computeAutoDomain(scores: number[], effectiveBaselineMax: number | null): AxisDomain {
+export function computeAutoDomain(
+  scores: number[],
+  effectiveBaselineMax: number | null,
+  maxCap?: number,
+): AxisDomain {
+  const hasCap = maxCap != null && Number.isFinite(maxCap) && maxCap > 0;
+  const clampDomain = (min: number, max: number): AxisDomain => {
+    if (!hasCap) return { min, max };
+    const cappedMax = Math.min(max, maxCap);
+    const cappedMin = Math.max(0, Math.min(min, cappedMax - 0.5));
+    return { min: cappedMin, max: Math.max(cappedMin + 0.5, cappedMax) };
+  };
+
   const valid = scores.filter((value) => Number.isFinite(value) && value >= 0);
   if (valid.length === 0) {
     const max =
       effectiveBaselineMax != null && Number.isFinite(effectiveBaselineMax) && effectiveBaselineMax > 10
         ? fromTenths(Math.ceil(effectiveBaselineMax * 1.08 * 10))
         : 10;
-    return { min: 0, max };
+    return clampDomain(0, max);
   }
 
   const allValues =
@@ -97,13 +113,13 @@ export function computeAutoDomain(scores: number[], effectiveBaselineMax: number
   if (rawSpan < 1) {
     const min = Math.max(0, fromTenths(Math.floor((minVal - 1) * 10)));
     const max = fromTenths(Math.ceil(Math.max(min + 2, maxVal + 1) * 10));
-    return { min, max };
+    return clampDomain(min, max);
   }
 
   const pad = Math.max(0.2, rawSpan * 0.09);
   const min = Math.max(0, fromTenths(Math.floor((minVal - pad) * 10)));
   const max = Math.max(min + 0.5, fromTenths(Math.ceil((maxVal + pad) * 10)));
-  return { min, max };
+  return clampDomain(min, max);
 }
 
 export function pickAxisTicks(min: number, max: number, targetCount = 8): AxisTicks {
@@ -144,6 +160,155 @@ export function pickAxisTicks(min: number, max: number, targetCount = 8): AxisTi
   }
 
   return { step, major, minor };
+}
+
+export interface PercentageStackInput {
+  key: number;
+  x: number;
+  label: string;
+  priority: number;
+}
+
+export interface StackPercentageItem {
+  key: number;
+  x: number;
+  labelX: number;
+  width: number;
+  label: string;
+  priority: number;
+  visible: boolean;
+}
+
+export function computeConvertedPercent(
+  score: number | null | undefined,
+  effectiveBaselineMax: number | null | undefined,
+): number | null {
+  if (
+    score == null ||
+    effectiveBaselineMax == null ||
+    !Number.isFinite(score) ||
+    !Number.isFinite(effectiveBaselineMax) ||
+    score < 0 ||
+    effectiveBaselineMax <= 0
+  ) {
+    return null;
+  }
+  const pct = (score / effectiveBaselineMax) * 100;
+  return Number.isFinite(pct) ? pct : null;
+}
+
+export function formatConvertedPercent(
+  score: number | null | undefined,
+  effectiveBaselineMax: number | null | undefined,
+): string {
+  const pct = computeConvertedPercent(score, effectiveBaselineMax);
+  if (pct == null) return "—";
+  const rounded = Math.round(pct * 10 + 1e-9) / 10;
+  return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`;
+}
+
+/**
+ * Places one centered percentage readout below each stack using priority-descending
+ * greedy collision avoidance. Higher-priority focus items (drag > hover > selected >
+ * anchor) stay visible and nudge symmetrically only when colliding with another focus
+ * item; regular items never offset horizontally and yield cleanly when crowded.
+ */
+export function layoutStackPercentages(
+  stacks: PercentageStackInput[],
+  {
+    minX,
+    maxX,
+    minGap = 6,
+    charWidth = 6.5,
+    minWidth = 28,
+  }: {
+    minX: number;
+    maxX: number;
+    minGap?: number;
+    charWidth?: number;
+    minWidth?: number;
+  },
+): StackPercentageItem[] {
+  const widthFor = (label: string) => Math.max(minWidth, Math.ceil(label.length * charWidth + 4));
+  const collidesWithAny = (cx: number, w: number, list: Array<{ labelX: number; width: number }>) =>
+    list.some((item) => Math.abs(cx - item.labelX) < (w + item.width) / 2 + minGap - 1e-6);
+
+  const clampCenter = (cx: number, w: number) => {
+    const low = minX + w / 2;
+    const high = maxX - w / 2;
+    if (low > high) return (minX + maxX) / 2;
+    return Math.max(low, Math.min(high, cx));
+  };
+
+  const placed: StackPercentageItem[] = [];
+  const results = new Map<number, StackPercentageItem>();
+
+  const focusStacks = stacks
+    .filter((stack) => stack.priority > 0)
+    .sort((a, b) => b.priority - a.priority || a.x - b.x);
+
+  for (const stack of focusStacks) {
+    const w = widthFor(stack.label);
+    let labelX = clampCenter(stack.x, w);
+    if (collidesWithAny(labelX, w, placed)) {
+      const candidates: number[] = [];
+      for (const other of placed) {
+        const delta = (other.width + w) / 2 + minGap + 0.01;
+        candidates.push(clampCenter(other.labelX - delta, w), clampCenter(other.labelX + delta, w));
+      }
+      const valid = candidates.filter((cand) => !collidesWithAny(cand, w, placed));
+      if (valid.length > 0) {
+        valid.sort((a, b) => Math.abs(a - stack.x) - Math.abs(b - stack.x));
+        labelX = valid[0];
+      } else {
+        // Fallback outside bounds if plot span is narrower than focus cluster width.
+        const fallbackCandidates: number[] = [];
+        for (const other of placed) {
+          const delta = (other.width + w) / 2 + minGap + 0.01;
+          fallbackCandidates.push(other.labelX - delta, other.labelX + delta);
+        }
+        const open = fallbackCandidates.filter((cand) => !collidesWithAny(cand, w, placed));
+        if (open.length > 0) {
+          open.sort((a, b) => Math.abs(a - stack.x) - Math.abs(b - stack.x));
+          labelX = open[0];
+        }
+      }
+    }
+    const item: StackPercentageItem = {
+      key: stack.key,
+      x: stack.x,
+      labelX,
+      width: w,
+      label: stack.label,
+      priority: stack.priority,
+      visible: true,
+    };
+    placed.push(item);
+    results.set(stack.key, item);
+  }
+
+  const regularStacks = stacks
+    .filter((stack) => stack.priority <= 0)
+    .sort((a, b) => a.x - b.x);
+
+  for (const stack of regularStacks) {
+    const w = widthFor(stack.label);
+    const fitsRange = stack.x - w / 2 >= minX - 1e-6 && stack.x + w / 2 <= maxX + 1e-6;
+    const visible = fitsRange && !collidesWithAny(stack.x, w, placed);
+    const item: StackPercentageItem = {
+      key: stack.key,
+      x: stack.x,
+      labelX: stack.x,
+      width: w,
+      label: stack.label,
+      priority: stack.priority,
+      visible,
+    };
+    if (visible) placed.push(item);
+    results.set(stack.key, item);
+  }
+
+  return stacks.map((stack) => results.get(stack.key)!);
 }
 
 export function computeSkipMedianRawScore(
@@ -196,6 +361,7 @@ export function layoutHorizontalAxis({
   labelWidth = 128,
   minGapX = 8,
   padX = 72,
+  precision = 10,
 }: {
   order: string[];
   scores: Record<string, number>;
@@ -205,39 +371,41 @@ export function layoutHorizontalAxis({
   labelWidth?: number;
   minGapX?: number;
   padX?: number;
+  precision?: number;
 }): HorizontalAxisLayout {
   const innerWidth = Math.max(40, plotWidth - padX * 2);
-  const minTenths = toTenths(viewMin);
-  const maxTenths = toTenths(viewMax);
+  const safePrecision = precision > 0 && Number.isFinite(precision) ? precision : 10;
+  const minStep = toSteps(viewMin, safePrecision);
+  const maxStep = toSteps(viewMax, safePrecision);
 
   const offscreenLeft: OffscreenModel[] = [];
   const offscreenRight: OffscreenModel[] = [];
-  const clusterMap = new Map<number, { tenths: number; score: number; slugs: string[] }>();
+  const clusterMap = new Map<number, { stepKey: number; score: number; slugs: string[] }>();
 
   for (const slug of order) {
     const score = scores[slug];
     if (score == null || !Number.isFinite(score)) continue;
-    const tenths = toTenths(score);
-    if (tenths < minTenths) {
+    const stepKey = toSteps(score, safePrecision);
+    if (stepKey < minStep) {
       offscreenLeft.push({ slug, score });
       continue;
     }
-    if (tenths > maxTenths) {
+    if (stepKey > maxStep) {
       offscreenRight.push({ slug, score });
       continue;
     }
-    const existing = clusterMap.get(tenths);
+    const existing = clusterMap.get(stepKey);
     if (existing) {
       existing.slugs.push(slug);
     } else {
-      clusterMap.set(tenths, { tenths, score, slugs: [slug] });
+      clusterMap.set(stepKey, { stepKey, score, slugs: [slug] });
     }
   }
 
   offscreenLeft.sort((a, b) => a.score - b.score);
   offscreenRight.sort((a, b) => a.score - b.score);
 
-  const clusters = [...clusterMap.values()].sort((a, b) => a.tenths - b.tenths);
+  const clusters = [...clusterMap.values()].sort((a, b) => a.stepKey - b.stepKey);
   const lanes: Array<Array<{ left: number; right: number }>> = [];
   const items: AxisLayoutItem[] = [];
   const stacks: AxisLayoutStack[] = [];
@@ -284,7 +452,7 @@ export function layoutHorizontalAxis({
     });
 
     stacks.push({
-      key: cluster.tenths,
+      key: cluster.stepKey,
       score: cluster.score,
       x,
       slugs: cluster.slugs,

@@ -39,10 +39,12 @@ func (s *Server) loadRanking(ctx context.Context, ed store.Edition) (rankingSnap
 		return rankingSnapshot{}, err
 	}
 	result := domain.Compute(domain.Input{
-		Dimensions: toDomainDimensions(dims),
-		Models:     toDomainModels(models),
-		Scores:     toDomainScores(scores),
-		Skips:      toDomainSkips(skips),
+		Dimensions:    toDomainDimensions(dims),
+		Models:        toDomainModels(models),
+		Scores:        toDomainScores(scores),
+		Skips:         toDomainSkips(skips),
+		SkipPolicy:    domain.ImputationPolicy{Mode: domain.ImputationMode(ed.SkipPolicy), Percent: ed.SkipPercent},
+		UnratedPolicy: domain.ImputationPolicy{Mode: domain.ImputationMode(ed.UnratedPolicy), Percent: ed.UnratedPercent},
 	})
 	updatedAt, err := s.store.MaxUpdatedAtForEdition(ctx, ed.ID)
 	if err != nil {
@@ -69,8 +71,10 @@ type rankingDimension struct {
 	BaselineMax *float64 `json:"baselineMax"`
 	// EffectiveBaselineMax is the baseline used for this snapshot.
 	EffectiveBaselineMax *float64 `json:"effectiveBaselineMax"`
-	// SkipMedian is the converted value a skip contributes to the composite.
+	// SkipMedian is the converted value a skip contributes to the composite, or null when excluded.
 	SkipMedian *float64 `json:"skipMedian"`
+	// UnratedValue is the converted value an unrated dimension contributes for a participating model, or null when excluded.
+	UnratedValue *float64 `json:"unratedValue"`
 }
 
 type rankingModel struct {
@@ -163,6 +167,10 @@ func (s *Server) handleRankings(w http.ResponseWriter, r *http.Request) {
 		if median, ok := snapshot.result.SkipMedians[d.ID]; ok {
 			value := median
 			item.SkipMedian = &value
+		}
+		if unrated, ok := snapshot.result.UnratedValues[d.ID]; ok {
+			value := unrated
+			item.UnratedValue = &value
 		}
 		dimensions = append(dimensions, item)
 	}

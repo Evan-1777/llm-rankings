@@ -10,6 +10,7 @@ import { EditionSwitcher } from "../components/EditionSwitcher";
 import { Icon } from "../components/Icons";
 import { ModelDialog } from "../components/ModelDialog";
 import { PageHeading } from "../components/PageHeading";
+import { RankingsAxisView } from "../components/RankingsAxisView";
 import { RankingNotes } from "../components/RankingNotes";
 import { ScoreDialog } from "../components/ScoreDialog";
 import { SortButton } from "../components/SortButton";
@@ -19,6 +20,7 @@ import ui from "../components/ui.module.css";
 import {
   boardColumns,
   dimensionKey,
+  formatEditionPolicySummary,
   groupKey,
   groupValue,
   snapshotBaselines,
@@ -131,6 +133,8 @@ export function Rankings() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const editionParam = params.get("edition")?.trim() || undefined;
+  const viewMode: "table" | "axis" = params.get("view") === "axis" ? "axis" : "table";
+  const focusedAxisKey = params.get("axis")?.trim() || null;
   const { data, loading, error, reload } = useAsyncData(
     (signal) => api.rankings(false, signal, editionParam),
     [editionParam],
@@ -156,8 +160,8 @@ export function Rankings() {
   const sort = resolveSort(params, columns);
   const compareSlugs = resolveCompare(params, models);
   const sortedModels = useMemo(
-    () => sortRows(models, sort.key, sort.dir, { groups: columns.groups, baselines }),
-    [models, sort.key, sort.dir, columns, baselines],
+    () => sortRows(models, sort.key, sort.dir, { groups: columns.groups, baselines, dimensions }),
+    [models, sort.key, sort.dir, columns, baselines, dimensions],
   );
   // One definition of every column's display range and maximum, shared with the PNG export.
   const displays = useMemo(() => boardDisplays(dimensions, models), [dimensions, models]);
@@ -224,6 +228,7 @@ export function Rankings() {
     next.delete("sort");
     next.delete("dir");
     next.delete("compare");
+    next.delete("axis");
     setParams(next);
   };
 
@@ -234,6 +239,26 @@ export function Rankings() {
     next.delete("sort");
     next.delete("dir");
     next.delete("compare");
+    next.delete("axis");
+    setParams(next);
+  };
+
+  const switchView = (nextView: "table" | "axis") => {
+    const next = new URLSearchParams(params);
+    if (nextView === "axis") {
+      next.set("view", "axis");
+    } else {
+      next.delete("view");
+      next.delete("axis");
+    }
+    setParams(next);
+  };
+
+  const handleFocusAxisChange = (axisKey: string | null) => {
+    const next = new URLSearchParams(params);
+    next.set("view", "axis");
+    if (axisKey) next.set("axis", axisKey);
+    else next.delete("axis");
     setParams(next);
   };
 
@@ -343,6 +368,25 @@ export function Rankings() {
           ) : null}
         </EmptyState>
       );
+    } else if (viewMode === "axis") {
+      content = (
+        <RankingsAxisView
+          dimensions={dimensions}
+          models={models}
+          totalWeight={data.totalWeight}
+          editionSlug={activeEditionSlug}
+          displayMode={displayMode}
+          displays={displays}
+          emphasis={dimensionScoreEmphasis}
+          authenticated={session.authenticated}
+          compareSlugs={compareSlugs}
+          focusedAxisKey={focusedAxisKey}
+          onFocusAxisChange={handleFocusAxisChange}
+          onToggleCompare={toggleCompare}
+          onOpenDetail={setDetail}
+          onOpenScore={session.authenticated ? (model) => setScoreTarget(model) : undefined}
+        />
+      );
     } else {
       content = (
         <>
@@ -424,7 +468,7 @@ export function Rankings() {
                           <span className={styles.cellRule}>
                             {column.kind === "group" ? (
                               <DimensionScore
-                                value={groupValue(column.group, model.scores, baselines, model.skips)}
+                                value={groupValue(column.group, model.scores, baselines, model.skips, dimensions)}
                                 range={displays.groups.get(column.group.name)?.range}
                                 max={displays.groups.get(column.group.name)?.max}
                               />
@@ -511,7 +555,7 @@ export function Rankings() {
             showStatusTags={session.authenticated}
           />
           {data?.edition && !data.edition.published ? <span className={styles.draftBadge}>未公开草稿</span> : null}
-          <span className={ui.sectionMeta}>{compositeNote} · 跳过维度按该维度 60% 中位分计入</span>
+          <span className={ui.sectionMeta}>{compositeNote} · {formatEditionPolicySummary(data?.edition)}</span>
           {dimensionScoreEmphasis ? (
             <span className={ui.legend}>
               <span className={`${ui.legendSwatch} ${ui.legendLow}`} aria-hidden="true" />
@@ -522,6 +566,28 @@ export function Rankings() {
           ) : null}
         </div>
         <div className={styles.billActions}>
+          <div className={styles.viewSwitch} role="group" aria-label="排行展示视图">
+            <button
+              type="button"
+              className={`${styles.viewSwitchBtn} ${viewMode === "table" ? styles.viewSwitchActive : ""}`}
+              aria-label="表格视图"
+              aria-pressed={viewMode === "table"}
+              title="表格视图"
+              onClick={() => switchView("table")}
+            >
+              <Icon name="table" size={14} />
+            </button>
+            <button
+              type="button"
+              className={`${styles.viewSwitchBtn} ${viewMode === "axis" ? styles.viewSwitchActive : ""}`}
+              aria-label="横向数轴视图"
+              aria-pressed={viewMode === "axis"}
+              title="横向数轴视图"
+              onClick={() => switchView("axis")}
+            >
+              <Icon name="axisH" size={14} />
+            </button>
+          </div>
           <Button
             compact
             onClick={() => void exportImage()}
@@ -595,6 +661,7 @@ export function Rankings() {
           key={`${detail.kicker}:${detail.title}`}
           target={detail}
           rows={models}
+          imputation={data?.edition}
           onClose={() => setDetail(null)}
         />
       ) : null}

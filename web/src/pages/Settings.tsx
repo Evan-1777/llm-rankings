@@ -14,7 +14,7 @@ import { PageHeading } from "../components/PageHeading";
 import { EmptyState, ErrorState, PageLoading } from "../components/States";
 import { useToast } from "../components/Toast";
 import ui from "../components/ui.module.css";
-import { boardColumns } from "../domain/ranking";
+import { boardColumns, formatEditionPolicySummary } from "../domain/ranking";
 import { useAsyncData } from "../hooks/useAsyncData";
 import { monthKicker } from "../lib/format";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
@@ -632,6 +632,7 @@ export function Settings() {
                   </button>
                   <div className={styles.nameBlock}>
                     <span className={styles.itemName}>{edition.name}</span>
+                    <span className={styles.policyMeta}>{formatEditionPolicySummary(edition)}</span>
                     {edition.rankingNotes.trim() ? <span className={styles.itemMeta}>含榜单备注</span> : null}
                   </div>
                   <span className={styles.slug}>{edition.slug}</span>

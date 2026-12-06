@@ -24,6 +24,81 @@
   color: var(--ink-3);
 }
 
+.policyBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+  border-top: 1px solid var(--rule);
+}
+
+.policyRow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.policyControls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.policySelect {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.policyPercentWrap {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  flex: 0 0 108px;
+}
+
+.policyPercentWrap:focus-within {
+  border-color: var(--ink);
+  outline: 2px solid var(--ink);
+  outline-offset: 0;
+  background: var(--paper);
+}
+
+.policyPercentWrap[data-invalid="true"] {
+  border-color: var(--signal);
+}
+
+.policyPercentInput {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 10px 6px 10px 10px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  outline: none;
+}
+
+.policyPercentSuffix {
+  padding-right: 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-3);
+  user-select: none;
+}
+
+.policySummary {
+  padding: 9px 12px;
+  border: 1px solid var(--rule);
+  background: var(--hover);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
 @media (max-width: 760px) {
   .footHint {
     display: none;
