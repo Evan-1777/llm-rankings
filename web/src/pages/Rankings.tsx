@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError, api, errorMessage } from "../api/client";
-import type { RankingDimension, RankingModel } from "../api/types";
+import type { RankingDimension, RankingModel, Rankings as RankingsData } from "../api/types";
 import { AxisExportModelDialog } from "../components/AxisExportModelDialog";
+import { BoardExportDialog } from "../components/BoardExportDialog";
 import { Button, IconButton } from "../components/Button";
 import { DetailDrawer, type DetailTarget } from "../components/DetailDrawer";
 import { DimensionScore } from "../components/DimensionScore";
@@ -32,6 +33,7 @@ import {
 } from "../domain/ranking";
 import { useAsyncData } from "../hooks/useAsyncData";
 import { downloadAxisModelImage } from "../lib/exportAxisImage";
+import { downloadGeminiRankingsImage, type GeminiExportPalette } from "../lib/exportGeminiImage";
 import { downloadRankingsImage } from "../lib/exportImage";
 import { boardDisplays, displayScoreLabel, formatDisplayScore } from "../lib/scoreEmphasis";
 import { formatClock, monthKicker, rankLabel } from "../lib/format";
@@ -147,6 +149,11 @@ export function Rankings() {
   const [exporting, setExporting] = useState(false);
   const [lockedAxisSlug, setLockedAxisSlug] = useState<string | null>(null);
   const [axisPickerOpen, setAxisPickerOpen] = useState(false);
+  const [boardExportOpen, setBoardExportOpen] = useState(false);
+  const [adminExportRankings, setAdminExportRankings] = useState<RankingsData | null>(null);
+  const [adminExportLoading, setAdminExportLoading] = useState(false);
+  const [adminExportError, setAdminExportError] = useState<unknown>(null);
+  const [adminReloadToken, setAdminReloadToken] = useState(0);
 
   const activeEditionSlug = data?.edition?.slug ?? editionParam;
   useDocumentTitle(data?.edition ? `${data.edition.name} · 综合排行` : "综合排行");
@@ -175,6 +182,34 @@ export function Rankings() {
       setLockedAxisSlug(null);
     }
   }, [lockedAxisSlug, models]);
+
+  useEffect(() => {
+    if (!boardExportOpen || !session.authenticated) {
+      setAdminExportRankings(null);
+      setAdminExportLoading(false);
+      setAdminExportError(null);
+      return;
+    }
+    const controller = new AbortController();
+    setAdminExportLoading(true);
+    setAdminExportError(null);
+    void api
+      .rankings(true, controller.signal, activeEditionSlug)
+      .then((snapshot) => {
+        if (controller.signal.aborted) return;
+        setAdminExportRankings(snapshot);
+      })
+      .catch((caught: unknown) => {
+        if (controller.signal.aborted) return;
+        setAdminExportError(caught);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setAdminExportLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [boardExportOpen, session.authenticated, activeEditionSlug, adminReloadToken]);
 
   const updateSort = (key: string) => {
     const next = new URLSearchParams(params);
@@ -272,14 +307,41 @@ export function Rankings() {
     setParams(next);
   };
 
-  const exportImage = async () => {
-    if (!data || exporting) return;
+  const exportImage = async (): Promise<boolean> => {
+    if (!data || exporting) return false;
     setExporting(true);
     try {
       await downloadRankingsImage(data, { ...displayMode, emphasis: dimensionScoreEmphasis });
       toast("图片已导出");
+      return true;
     } catch (caught) {
       toast(errorMessage(caught), "error");
+      return false;
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const exportGeminiImage = async (exportOptions: {
+    rankings: RankingsData;
+    selectedSlugs: string[];
+    focusSlug: string | null;
+    palette: GeminiExportPalette;
+  }): Promise<boolean> => {
+    if (exporting) return false;
+    setExporting(true);
+    try {
+      await downloadGeminiRankingsImage(exportOptions.rankings, {
+        selectedSlugs: exportOptions.selectedSlugs,
+        focusSlug: exportOptions.focusSlug,
+        palette: exportOptions.palette,
+        display: displayMode,
+      });
+      toast("Gemini 跑分对比图已导出");
+      return true;
+    } catch (caught) {
+      toast(errorMessage(caught), "error");
+      return false;
     } finally {
       setExporting(false);
     }
@@ -620,6 +682,8 @@ export function Rankings() {
             onClick={() => {
               if (viewMode === "axis") {
                 setAxisPickerOpen(true);
+              } else if (session.authenticated) {
+                setBoardExportOpen(true);
               } else {
                 void exportImage();
               }
@@ -707,6 +771,23 @@ export function Rankings() {
             void exportAxisModel(slug);
           }}
           onClose={() => setAxisPickerOpen(false)}
+        />
+      ) : null}
+      {session.authenticated && data ? (
+        <BoardExportDialog
+          open={boardExportOpen}
+          publicRankings={data}
+          compareSlugs={compareSlugs}
+          displayMode={displayMode}
+          emphasisEnabled={dimensionScoreEmphasis}
+          adminRankings={adminExportRankings}
+          adminLoading={adminExportLoading}
+          adminError={adminExportError}
+          onRetryAdminRankings={() => setAdminReloadToken((token) => token + 1)}
+          exporting={exporting}
+          onExportBoard={exportImage}
+          onExportGemini={exportGeminiImage}
+          onClose={() => setBoardExportOpen(false)}
         />
       ) : null}
       {detail ? (
