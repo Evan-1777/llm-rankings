@@ -21,6 +21,7 @@ func (s *Server) handlePutSkip(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
+	s.invalidateCache()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -34,5 +35,6 @@ func (s *Server) handleDeleteSkip(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
+	s.invalidateCache()
 	w.WriteHeader(http.StatusNoContent)
 }

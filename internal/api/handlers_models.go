@@ -84,7 +84,7 @@ func stampString(t *time.Time) *string {
 	if t == nil {
 		return nil
 	}
-	value := t.UTC().Format(time.RFC3339)
+	value := formatTimeRFC3339(*t)
 	return &value
 }
 
@@ -98,8 +98,8 @@ func toModelResponse(m store.Model) modelResponse {
 		Commentary:       m.Commentary,
 		CommentaryPublic: m.CommentaryPublic,
 		CommentaryAt:     m.CommentaryAt,
-		CreatedAt:        m.CreatedAt.UTC().Format(time.RFC3339),
-		UpdatedAt:        m.UpdatedAt.UTC().Format(time.RFC3339),
+		CreatedAt:        formatTimeRFC3339(m.CreatedAt),
+		UpdatedAt:        formatTimeRFC3339(m.UpdatedAt),
 	}
 }
 
@@ -286,6 +286,7 @@ func (s *Server) handleCreateModel(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
+	s.invalidateCache()
 	writeJSON(w, http.StatusCreated, toModelResponse(m))
 }
 
@@ -356,6 +357,7 @@ func (s *Server) handleUpdateModel(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
+	s.invalidateCache()
 	writeJSON(w, http.StatusOK, toModelResponse(updated))
 }
 
@@ -411,7 +413,7 @@ func (s *Server) handleGetModel(w http.ResponseWriter, r *http.Request) {
 			ScoredCount:    0,
 			DimensionCount: 0,
 			Skips:          []int64{},
-			UpdatedAt:      model.UpdatedAt.UTC().Format(time.RFC3339),
+			UpdatedAt:      formatTimeRFC3339(model.UpdatedAt),
 		}
 		notes := model.Notes
 		response.Notes = &notes
@@ -424,16 +426,24 @@ func (s *Server) handleGetModel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, response)
 		return
 	} else {
-		defaultEd, err := s.store.ResolveEdition(ctx, "", admin)
-		if err != nil {
-			s.internalError(w, err)
-			return
+		for i := range visibleEditions {
+			if visibleEditions[i].Published && visibleEditions[i].IsDefault {
+				activeEdition = &visibleEditions[i]
+				break
+			}
 		}
-		if defaultEd != nil {
-			for i := range visibleEditions {
-				if visibleEditions[i].ID == defaultEd.ID {
-					activeEdition = &visibleEditions[i]
-					break
+		if activeEdition == nil {
+			defaultEd, err := s.resolveEditionCached(ctx, "", admin)
+			if err != nil {
+				s.internalError(w, err)
+				return
+			}
+			if defaultEd != nil {
+				for i := range visibleEditions {
+					if visibleEditions[i].ID == defaultEd.ID {
+						activeEdition = &visibleEditions[i]
+						break
+					}
 				}
 			}
 		}
@@ -442,29 +452,29 @@ func (s *Server) handleGetModel(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	snapshot, err := s.loadRanking(ctx, *activeEdition)
+	snapshot, err := s.loadRankingCached(ctx, *activeEdition)
 	if err != nil {
 		s.internalError(w, err)
 		return
 	}
-	scores, err := s.store.ScoresForModelInEdition(ctx, model.ID, activeEdition.ID)
-	if err != nil {
-		s.internalError(w, err)
-		return
-	}
-	notesByDimension := make(map[int64]string, len(scores))
-	for _, sc := range scores {
-		notesByDimension[sc.DimensionID] = sc.Note
+	var notesByDimension map[int64]string
+	if admin {
+		notesByDimension, err = s.store.ScoreNotesForModelInEdition(ctx, model.ID, activeEdition.ID)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
 	}
 	texts, err := s.store.TextsForModelInEdition(ctx, model.ID, activeEdition.ID)
 	if err != nil {
 		s.internalError(w, err)
 		return
 	}
-	skips, err := s.store.SkipsForModelInEdition(ctx, model.ID, activeEdition.ID)
-	if err != nil {
-		s.internalError(w, err)
-		return
+	skips := make([]int64, 0)
+	for _, skip := range snapshot.skips {
+		if skip.ModelID == model.ID {
+			skips = append(skips, skip.DimensionID)
+		}
 	}
 
 	var row *domain.Row
@@ -581,6 +591,7 @@ func (s *Server) setModelArchived(w http.ResponseWriter, r *http.Request, archiv
 		s.writeStoreError(w, err)
 		return
 	}
+	s.invalidateCache()
 	writeJSON(w, http.StatusOK, toModelResponse(updated))
 }
 
@@ -594,5 +605,6 @@ func (s *Server) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
+	s.invalidateCache()
 	w.WriteHeader(http.StatusNoContent)
 }

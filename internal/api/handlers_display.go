@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 
 	"llmrank/internal/store"
@@ -26,8 +27,31 @@ func toDisplaySettingsResponse(settings store.DisplaySettings) displaySettingsRe
 	}
 }
 
+func (s *Server) getDisplaySettings(ctx context.Context) (store.DisplaySettings, error) {
+	s.cache.mu.RLock()
+	if s.cache.displaySettings != nil {
+		settings := *s.cache.displaySettings
+		s.cache.mu.RUnlock()
+		return settings, nil
+	}
+	ver := s.cache.version
+	s.cache.mu.RUnlock()
+
+	settings, err := s.store.DisplaySettings(ctx)
+	if err != nil {
+		return store.DisplaySettings{}, err
+	}
+	s.cache.mu.Lock()
+	if s.cache.version == ver {
+		copySettings := settings
+		s.cache.displaySettings = &copySettings
+	}
+	s.cache.mu.Unlock()
+	return settings, nil
+}
+
 func (s *Server) handleGetDisplaySettings(w http.ResponseWriter, r *http.Request) {
-	settings, err := s.store.DisplaySettings(r.Context())
+	settings, err := s.getDisplaySettings(r.Context())
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -63,5 +87,6 @@ func (s *Server) handlePutDisplaySettings(w http.ResponseWriter, r *http.Request
 		s.internalError(w, err)
 		return
 	}
+	s.invalidateDisplayCache()
 	writeJSON(w, http.StatusOK, toDisplaySettingsResponse(settings))
 }

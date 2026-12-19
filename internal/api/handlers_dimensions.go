@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"llmrank/internal/store"
@@ -55,7 +54,7 @@ type countsResponse struct {
 func toDimensionResponse(d store.Dimension) dimensionResponse {
 	var archived *string
 	if d.ArchivedAt != nil {
-		value := d.ArchivedAt.UTC().Format(time.RFC3339)
+		value := formatTimeRFC3339(*d.ArchivedAt)
 		archived = &value
 	}
 	return dimensionResponse{
@@ -67,8 +66,8 @@ func toDimensionResponse(d store.Dimension) dimensionResponse {
 		BaselineMax: d.BaselineMax,
 		GroupName:   d.GroupName,
 		ArchivedAt:  archived,
-		CreatedAt:   d.CreatedAt.UTC().Format(time.RFC3339),
-		UpdatedAt:   d.UpdatedAt.UTC().Format(time.RFC3339),
+		CreatedAt:   formatTimeRFC3339(d.CreatedAt),
+		UpdatedAt:   formatTimeRFC3339(d.UpdatedAt),
 	}
 }
 
@@ -114,7 +113,7 @@ func (s *Server) handleListDimensions(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	models, err := s.store.ListModelsForEdition(ctx, ed.ID)
+	models, err := s.store.ListRankingModelsForEdition(ctx, ed.ID)
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -271,6 +270,7 @@ func (s *Server) handleReorderDimensions(w http.ResponseWriter, r *http.Request)
 		s.internalError(w, err)
 		return
 	}
+	s.invalidateCache()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -307,6 +307,7 @@ func (s *Server) handleCreateDimension(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
+	s.invalidateCache()
 	writeJSON(w, http.StatusCreated, toDimensionResponse(d))
 }
 
@@ -362,6 +363,7 @@ func (s *Server) handleUpdateDimension(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
+	s.invalidateCache()
 	writeJSON(w, http.StatusOK, toDimensionResponse(updated))
 }
 
@@ -383,6 +385,7 @@ func (s *Server) setDimensionArchived(w http.ResponseWriter, r *http.Request, ar
 		s.writeStoreError(w, err)
 		return
 	}
+	s.invalidateCache()
 	writeJSON(w, http.StatusOK, toDimensionResponse(d))
 }
 
@@ -395,6 +398,7 @@ func (s *Server) handleDeleteDimension(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
+	s.invalidateCache()
 	w.WriteHeader(http.StatusNoContent)
 }
 

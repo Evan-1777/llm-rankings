@@ -4,7 +4,6 @@ import (
 	"math"
 	"net/http"
 	"strconv"
-	"time"
 
 	"llmrank/internal/auth"
 	"llmrank/internal/store"
@@ -60,10 +59,23 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		editions = append(editions, toEditionSummaryResponse(e))
 	}
 
-	active, err := s.store.ResolveEdition(ctx, "", admin)
-	if err != nil {
-		s.internalError(w, err)
-		return
+	var active *store.Edition
+	for i := range editionList {
+		if editionList[i].Published && editionList[i].IsDefault {
+			active = &editionList[i].Edition
+			break
+		}
+	}
+	if active == nil {
+		for i := range editionList {
+			if editionList[i].Published {
+				active = &editionList[i].Edition
+				break
+			}
+		}
+	}
+	if active == nil && admin && len(editionList) > 0 {
+		active = &editionList[0].Edition
 	}
 
 	var defaultSlug *string
@@ -101,6 +113,6 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 			Dimensions:   counts.Dimensions,
 		},
 		TotalWeight: totalWeight,
-		Now:         s.now().UTC().Format(time.RFC3339),
+		Now:         formatTimeRFC3339(s.now()),
 	})
 }

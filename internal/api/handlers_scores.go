@@ -3,7 +3,6 @@ package api
 import (
 	"errors"
 	"net/http"
-	"time"
 	"unicode/utf8"
 
 	"llmrank/internal/store"
@@ -49,12 +48,13 @@ func (s *Server) handlePutScore(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
+	s.invalidateCache()
 	writeJSON(w, http.StatusOK, scoreResponse{
 		ModelSlug:   slug,
 		DimensionID: score.DimensionID,
 		Value:       score.Value,
 		Note:        score.Note,
-		UpdatedAt:   score.UpdatedAt.UTC().Format(time.RFC3339),
+		UpdatedAt:   formatTimeRFC3339(score.UpdatedAt),
 	})
 }
 
@@ -68,5 +68,6 @@ func (s *Server) handleDeleteScore(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
+	s.invalidateCache()
 	w.WriteHeader(http.StatusNoContent)
 }

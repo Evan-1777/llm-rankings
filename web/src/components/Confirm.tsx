@@ -3,7 +3,7 @@ import { Button } from "./Button";
 import { Dialog, DialogHeader } from "./Dialog";
 import ui from "./ui.module.css";
 
-export interface ConfirmOptions {
+interface ConfirmOptions {
   title: string;
   body: string;
   confirmLabel?: string;

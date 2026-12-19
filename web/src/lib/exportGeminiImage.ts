@@ -6,7 +6,15 @@ import {
   formatScore,
   skipSet,
 } from "../domain/ranking.ts";
-import { downloadCanvasAsPng, EXPORT_DENSITY, EXPORT_TOKENS } from "./exportImage.ts";
+import {
+  createExportCanvas,
+  downloadCanvasAsPng,
+  EXPORT_DENSITY,
+  EXPORT_TOKENS,
+  formatExportDate,
+  strokeHorizontalRule,
+  type TextMeasurer,
+} from "./exportCanvas.ts";
 import {
   boardDisplays,
   displayScoreLabel,
@@ -16,9 +24,9 @@ import {
 
 export type GeminiExportPalette = "google" | "project";
 
-export type GeminiWinKind = "focus" | "competitor" | "accent" | null;
+type GeminiWinKind = "focus" | "competitor" | "accent" | null;
 
-export interface GeminiPaletteTokens {
+interface GeminiPaletteTokens {
   label: string;
   bg: string;
   ink: string;
@@ -84,7 +92,7 @@ export interface GeminiExportOptions {
   display: ScoreDisplayMode;
 }
 
-export interface GeminiCellData {
+interface GeminiCellData {
   slug: string;
   raw: number | null;
   text: string;
@@ -92,19 +100,19 @@ export interface GeminiCellData {
   win: GeminiWinKind;
 }
 
-export interface GeminiRowData {
+interface GeminiRowData {
   label: string;
   badge: string;
   zeroWeight: boolean;
   cells: GeminiCellData[];
 }
 
-export interface GeminiBlockData {
+interface GeminiBlockData {
   groupLabel: string;
   rows: GeminiRowData[];
 }
 
-export interface GeminiExportData {
+interface GeminiExportData {
   models: RankingModel[];
   focusSlug: string | null;
   hasGroups: boolean;
@@ -113,19 +121,19 @@ export interface GeminiExportData {
   exportDate: string;
 }
 
-export interface GeminiPlannedRow extends GeminiRowData {
+interface GeminiPlannedRow extends GeminiRowData {
   lines: string[];
   badgeW: number;
   height: number;
 }
 
-export interface GeminiPlannedBlock {
+interface GeminiPlannedBlock {
   groupLines: string[];
   rows: GeminiPlannedRow[];
   height: number;
 }
 
-export interface GeminiExportLayout {
+interface GeminiExportLayout {
   width: number;
   height: number;
   padX: number;
@@ -151,8 +159,6 @@ export interface GeminiExportLayout {
   footLines: string[];
 }
 
-export type TextMeasurer = (text: string, font: string) => number;
-
 const PAD_X = 28;
 const PAD_TOP = 24;
 const PAD_BOTTOM = 22;
@@ -163,10 +169,6 @@ const MIN_ROW_H = 38;
 const GROUP_LINE_H = 16;
 const FOOT_LINE_H = 16;
 const MIN_TOTAL_WIDTH = 760;
-
-function formatExportDate(now: Date): string {
-  return now.toISOString().slice(0, 10);
-}
 
 function evalRowWinners(
   cells: readonly Omit<GeminiCellData, "win">[],
@@ -394,7 +396,7 @@ export function wrapTextLines(
 }
 
 /** Computes exact logical column geometry and wrapped line heights before painting. */
-export function planGeminiExportLayout(
+function planGeminiExportLayout(
   data: GeminiExportData,
   palette: GeminiPaletteTokens,
   measure: TextMeasurer,
@@ -484,21 +486,6 @@ export function planGeminiExportLayout(
     blocks: plannedBlocks,
     footLines,
   };
-}
-
-function strokeHorizontalRule(
-  ctx: CanvasRenderingContext2D,
-  x1: number,
-  x2: number,
-  y: number,
-  color: string,
-): void {
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(x1, y);
-  ctx.lineTo(x2, y);
-  ctx.stroke();
 }
 
 /**
@@ -695,7 +682,7 @@ export async function downloadGeminiRankingsImage(
   options: GeminiExportOptions,
   now: Date = new Date(),
 ): Promise<void> {
-  const canvas = document.createElement("canvas");
+  const canvas = createExportCanvas();
   const { data } = renderGeminiExportCanvas(canvas, rankings, options, now);
   const slug = rankings.edition?.slug?.trim() || "board";
   await downloadCanvasAsPng(canvas, `llm-rank-${slug}-gemini-${data.exportDate}.png`);

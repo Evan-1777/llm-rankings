@@ -36,7 +36,7 @@ func (s *Server) maintenanceGate(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		settings, err := s.store.DisplaySettings(r.Context())
+		settings, err := s.getDisplaySettings(r.Context())
 		if err != nil {
 			s.internalError(w, err)
 			return

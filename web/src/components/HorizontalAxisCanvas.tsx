@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { EditionImputation, RankingModel } from "../api/types";
 import {
   computeNeighborDeltas,
@@ -9,9 +9,7 @@ import {
   type AxisState,
 } from "../domain/axisEdit";
 import {
-  computeAutoDomain,
   computeChipCalloutBox,
-  computeDenseClusterRange,
   computeSkipMedianRawScore,
   formatConvertedPercent,
   layoutHorizontalAxis,
@@ -21,11 +19,12 @@ import {
   pixelXToScore,
   scoreToPixelX,
   splitAxisChipName,
-  type AxisDomain,
 } from "../domain/axisLayout";
 import { formatDimension, formatSkipRefLabel } from "../domain/ranking";
+import axisStyles from "./AxisPlot.module.css";
 import { Icon } from "./Icons";
 import styles from "./HorizontalAxisCanvas.module.css";
+import { clampAxisDomain, formatAxisTick as formatTick, useAxisViewport } from "./useAxisViewport";
 
 export interface PoolDragState {
   slug: string;
@@ -34,7 +33,7 @@ export interface PoolDragState {
   shiftKey?: boolean;
 }
 
-export interface HorizontalAxisCanvasProps {
+interface HorizontalAxisCanvasProps {
   axisState: AxisState;
   modelBySlug: Record<string, RankingModel>;
   modelMeta: AxisModelMeta;
@@ -77,23 +76,6 @@ interface DragPreview {
   floorWarning: string | null;
 }
 
-interface BrushState {
-  startX: number;
-  endX: number;
-  active: boolean;
-}
-
-function formatTick(value: number, step: number): string {
-  const rounded = Math.round(value * 10) / 10;
-  return step < 1 || rounded % 1 !== 0 ? rounded.toFixed(1) : String(Math.round(rounded));
-}
-
-function clampViewDomain(min: number, max: number): AxisDomain {
-  const safeMin = Math.max(0, Math.round(min * 10) / 10);
-  const safeMax = Math.max(safeMin + 0.5, Math.round(max * 10) / 10);
-  return { min: safeMin, max: safeMax };
-}
-
 export function HorizontalAxisCanvas({
   axisState,
   modelBySlug,
@@ -113,56 +95,39 @@ export function HorizontalAxisCanvas({
   onCommitAxis,
   poolDropTargetRef,
 }: HorizontalAxisCanvasProps) {
-  const stageRef = useRef<HTMLDivElement>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const [plotWidth, setPlotWidth] = useState(1000);
-  const [scrollViewport, setScrollViewport] = useState({ left: 0, width: 1000 });
   const [focusedSlug, setFocusedSlug] = useState<string | null>(null);
-  const [customDomain, setCustomDomain] = useState<AxisDomain | null>(null);
   const [dragPreview, setDragPreview] = useState<DragPreview | null>(null);
   const dragRef = useRef<DragPreview | null>(null);
-  const [brush, setBrush] = useState<BrushState | null>(null);
-  const brushRef = useRef<BrushState | null>(null);
 
   const scoresList = useMemo(
     () => axisState.order.map((slug) => axisState.scores[slug]).filter((v) => v != null && Number.isFinite(v)),
     [axisState.order, axisState.scores],
   );
   // Freeze autoDomain during pointer drag so dragging past the top score never shifts the scale under the cursor.
-  const autoDomain = useMemo(
-    () => computeAutoDomain(scoresList, effectiveBaselineMax),
-    [effectiveBaselineMax, scoresList],
-  );
-  const denseCluster = useMemo(() => computeDenseClusterRange(scoresList), [scoresList]);
-
-  const viewDomain = customDomain ?? autoDomain;
-  const fullSpan = Math.max(0.5, autoDomain.max - autoDomain.min);
-  const viewSpan = Math.max(0.5, viewDomain.max - viewDomain.min);
-  const zoomRatio = Math.max(0.1, fullSpan / viewSpan);
-
-  // Measure plot stage & scroll container widths smoothly when viewport or scroll area resizes.
-  useLayoutEffect(() => {
-    const stage = stageRef.current;
-    const scroller = scrollRef.current;
-    if (!stage) return;
-    const measure = () => {
-      const next = Math.max(720, Math.round(stage.clientWidth));
-      setPlotWidth((curr) => (Math.abs(curr - next) <= 1 ? curr : next));
-      if (scroller) {
-        const left = Math.round(scroller.scrollLeft);
-        const width = Math.round(scroller.clientWidth);
-        setScrollViewport((curr) =>
-          Math.abs(curr.left - left) <= 1 && Math.abs(curr.width - width) <= 1 ? curr : { left, width },
-        );
-      }
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(stage);
-    if (scroller) observer.observe(scroller);
-    return () => observer.disconnect();
-  }, []);
+  const {
+    stageRef,
+    scrollRef,
+    plotWidth,
+    scrollViewport,
+    customDomain,
+    setCustomDomain,
+    denseCluster,
+    viewDomain,
+    fullSpan,
+    viewSpan,
+    zoomRatio,
+    brush,
+    startBrush,
+    zoomBy,
+    handleScroll,
+  } = useAxisViewport({
+    initialWidth: 1000,
+    scoresList,
+    effectiveBaselineMax,
+    padX: PAD_X,
+    minBrushSpan: 0.4,
+    clampPrecision: 10,
+  });
 
   // Center or reveal offscreen node when requested from preview table click.
   useEffect(() => {
@@ -173,7 +138,7 @@ export function HorizontalAxisCanvas({
       const half = viewSpan / 2;
       const nextMin = Math.max(0, score - half);
       const nextMax = nextMin + viewSpan;
-      setCustomDomain(clampViewDomain(nextMin, nextMax));
+      setCustomDomain(clampAxisDomain(nextMin, nextMax));
     }
     const scrollEl = scrollRef.current;
     if (scrollEl && scrollEl.scrollWidth > scrollEl.clientWidth) {
@@ -419,50 +384,6 @@ export function HorizontalAxisCanvas({
     viewDomain.min,
   ]);
 
-  // Global mouse tracking for ruler brush-select zoom.
-  useEffect(() => {
-    if (!brush) return;
-    const onMove = (event: PointerEvent) => {
-      const curr = brushRef.current;
-      if (!curr || !stageRef.current) return;
-      const rect = stageRef.current.getBoundingClientRect();
-      const localX = Math.max(PAD_X, Math.min(rect.width - PAD_X, event.clientX - rect.left));
-      const active = curr.active || Math.abs(localX - curr.startX) >= 6;
-      const next = { ...curr, endX: localX, active };
-      brushRef.current = next;
-      setBrush(next);
-    };
-    const onUp = () => {
-      const curr = brushRef.current;
-      brushRef.current = null;
-      setBrush(null);
-      if (!curr || !curr.active) return;
-      const leftX = Math.min(curr.startX, curr.endX);
-      const rightX = Math.max(curr.startX, curr.endX);
-      const sMin = pixelXToScore(leftX, viewDomain.min, viewDomain.max, plotWidth, PAD_X);
-      const sMax = pixelXToScore(rightX, viewDomain.min, viewDomain.max, plotWidth, PAD_X);
-      if (sMax - sMin >= 0.4) {
-        setCustomDomain(clampViewDomain(sMin, sMax));
-      }
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-    };
-  }, [brush != null, plotWidth, viewDomain.max, viewDomain.min]);
-
-  const zoomBy = (factor: number) => {
-    const center = (viewDomain.min + viewDomain.max) / 2;
-    const nextSpan = Math.max(0.5, Math.min(Math.max(fullSpan * 1.4, 10), viewSpan * factor));
-    const nextMin = Math.max(0, center - nextSpan / 2);
-    const nextMax = nextMin + nextSpan;
-    setCustomDomain(clampViewDomain(nextMin, nextMax));
-  };
-
   const baselineX =
     liveEffectiveBaselineMax != null &&
     liveEffectiveBaselineMax >= viewDomain.min - 1e-9 &&
@@ -583,22 +504,16 @@ export function HorizontalAxisCanvas({
       <div className={styles.canvasShell}>
         <div
           ref={scrollRef}
-          className={styles.canvasScroll}
-          onScroll={(event) => {
-            const el = event.currentTarget;
-            setScrollViewport({
-              left: Math.round(el.scrollLeft),
-              width: Math.round(el.clientWidth),
-            });
-          }}
+          className={axisStyles.canvasScroll}
+          onScroll={handleScroll}
         >
           <div
             ref={stageRef}
-            className={styles.plotStage}
+            className={axisStyles.plotStage}
             style={{ height: totalHeight }}
           >
             <svg
-              className={styles.svgLayer}
+              className={axisStyles.svgLayer}
               width={plotWidth}
               height={totalHeight}
               viewBox={`0 0 ${plotWidth} ${totalHeight}`}
@@ -809,24 +724,17 @@ export function HorizontalAxisCanvas({
             <div
               className={styles.rulerOverlay}
               style={{ top: rulerY, height: RULER_HEIGHT }}
-              onPointerDown={(event) => {
-                if (event.pointerType !== "mouse" || event.button !== 0 || !stageRef.current) return;
-                const rect = stageRef.current.getBoundingClientRect();
-                const localX = Math.max(PAD_X, Math.min(rect.width - PAD_X, event.clientX - rect.left));
-                const next: BrushState = { startX: localX, endX: localX, active: false };
-                brushRef.current = next;
-                setBrush(next);
-              }}
+              onPointerDown={startBrush}
             >
               {brush?.active ? (
                 <div
-                  className={styles.brushBox}
+                  className={axisStyles.brushBox}
                   style={{
                     left: Math.min(brush.startX, brush.endX),
                     width: Math.max(2, Math.abs(brush.endX - brush.startX)),
                   }}
                 >
-                  <span className={styles.brushLabel}>
+                  <span className={axisStyles.brushLabel}>
                     {pixelXToScore(Math.min(brush.startX, brush.endX), viewDomain.min, viewDomain.max, plotWidth, PAD_X).toFixed(1)}
                     {" – "}
                     {pixelXToScore(Math.max(brush.startX, brush.endX), viewDomain.min, viewDomain.max, plotWidth, PAD_X).toFixed(1)}
@@ -836,7 +744,7 @@ export function HorizontalAxisCanvas({
             </div>
 
             {/* Compact model node chips */}
-            <div className={styles.nodeLayer}>
+            <div className={axisStyles.nodeLayer}>
               {effectiveState.order.length === 0 && !poolHover ? (
                 <div className={styles.emptyPrompt}>将左侧模型池条目拖入数轴或点击置入</div>
               ) : null}
@@ -873,7 +781,7 @@ export function HorizontalAxisCanvas({
                       isSelected ? styles.nodeSelected : "",
                       isAnchored ? styles.nodeAnchored : "",
                       isHighlighted ? styles.nodeHighlighted : "",
-                      isDimmed ? styles.nodeDimmed : "",
+                      isDimmed ? axisStyles.nodeDimmed : "",
                       isDraggingThis ? styles.nodeDragging : "",
                     ]
                       .filter(Boolean)
@@ -915,21 +823,21 @@ export function HorizontalAxisCanvas({
                       setDragPreview(initial);
                     }}
                   >
-                    <span className={styles.nodeName}>
+                    <span className={axisStyles.nodeName}>
                       {truncatedBySlug[item.slug] ? (
                         (() => {
                           const parts = splitAxisChipName(model?.name ?? item.slug);
                           return parts.tail ? (
                             <>
-                              <span className={styles.nodeNameHead}>{parts.head}</span>
-                              <span className={styles.nodeNameTail}>{parts.tail}</span>
+                              <span className={axisStyles.nodeNameHead}>{parts.head}</span>
+                              <span className={axisStyles.nodeNameTail}>{parts.tail}</span>
                             </>
                           ) : (
-                            <span className={styles.nodeNameFull}>{model?.name ?? item.slug}</span>
+                            <span className={axisStyles.nodeNameFull}>{model?.name ?? item.slug}</span>
                           );
                         })()
                       ) : (
-                        <span className={styles.nodeNameFull}>{model?.name ?? item.slug}</span>
+                        <span className={axisStyles.nodeNameFull}>{model?.name ?? item.slug}</span>
                       )}
                     </span>
                     {isAnchored ? (
@@ -946,7 +854,7 @@ export function HorizontalAxisCanvas({
 
               {calloutItem && calloutBox ? (
                 <div
-                  className={`${styles.nodeCallout} ${selectedSlug === calloutItem.slug ? styles.nodeCalloutSelected : ""}`}
+                  className={`${axisStyles.nodeCallout} ${selectedSlug === calloutItem.slug ? styles.nodeCalloutSelected : ""}`}
                   style={{
                     ...(calloutBox.anchorSide === "left"
                       ? { left: calloutBox.anchorX }
@@ -956,8 +864,8 @@ export function HorizontalAxisCanvas({
                     maxWidth: calloutBox.maxWidth,
                   }}
                 >
-                  <span className={styles.nodeCalloutName}>{calloutModel?.name ?? calloutItem.slug}</span>
-                  <span className={styles.nodeCalloutScore}>
+                  <span className={axisStyles.nodeCalloutName}>{calloutModel?.name ?? calloutItem.slug}</span>
+                  <span className={axisStyles.nodeCalloutScore}>
                     {formatDimension(calloutItem.score)} · {formatConvertedPercent(calloutItem.score, liveEffectiveBaselineMax)}
                   </span>
                 </div>
@@ -1009,7 +917,7 @@ export function HorizontalAxisCanvas({
 
         {/* Offscreen indicators when zoomed in */}
         {layout.offscreenLeft.length > 0 || layout.offscreenRight.length > 0 ? (
-          <div className={styles.edgePillRow}>
+          <div className={axisStyles.edgePillRow}>
             <div>
               {layout.offscreenLeft.length > 0 ? (
                 <button

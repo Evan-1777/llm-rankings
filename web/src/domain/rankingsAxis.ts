@@ -1,5 +1,6 @@
 import type { RankingDimension, RankingModel, Rankings } from "../api/types.ts";
-import { computeAutoDomain, fromTenths, type AxisDomain } from "./axisLayout.ts";
+import { computeAutoDomain, type AxisDomain } from "./axisLayout.ts";
+import { fromTenths } from "./ranking.ts";
 import {
   displayScoreLabel,
   formatDisplayScore,
@@ -20,7 +21,7 @@ import {
   snapshotBaselines,
 } from "./ranking.ts";
 
-export interface AxisModelPoint {
+interface AxisModelPoint {
   slug: string;
   name: string;
   vendor: string;
@@ -31,7 +32,7 @@ export interface AxisModelPoint {
   tone: ScoreTone | null;
 }
 
-export interface OffAxisModel {
+interface OffAxisModel {
   slug: string;
   name: string;
   vendor: string;
@@ -39,7 +40,7 @@ export interface OffAxisModel {
   hidden: boolean;
 }
 
-export interface RankingsAxisGroupOption {
+interface RankingsAxisGroupOption {
   id: number;
   name: string;
   weight: number;
@@ -130,30 +131,63 @@ export function buildRankingsAxes(
   const maxCap = isPct ? 100 : undefined;
   const axes: RankingsAxisSpec[] = [];
 
-  // 1. Composite axis
-  const compositePoints: AxisModelPoint[] = [];
-  const compositeCoords: Record<string, number> = {};
-  const compositeUnrated: OffAxisModel[] = [];
+  const mapModelPoints = (
+    getRaw: (model: RankingModel) => number | null | undefined,
+    isSkipped: (model: RankingModel) => boolean,
+    range: ScoreRange | null,
+    max: number,
+    formatValue: (value: number | null | undefined) => string,
+    useTone: boolean,
+  ) => {
+    const points: AxisModelPoint[] = [];
+    const coords: Record<string, number> = {};
+    const skipped: OffAxisModel[] = [];
+    const unrated: OffAxisModel[] = [];
 
-  for (const model of models) {
-    if (model.score == null || !Number.isFinite(model.score) || model.score < 0) {
-      compositeUnrated.push(toOffAxis(model));
-      continue;
+    for (const model of models) {
+      if (isSkipped(model)) {
+        skipped.push(toOffAxis(model));
+        continue;
+      }
+      const raw = getRaw(model);
+      if (raw == null || !Number.isFinite(raw) || raw < 0) {
+        unrated.push(toOffAxis(model));
+        continue;
+      }
+      const coord = safeDisplayCoordinate(raw, displayMode, range, max);
+      const displayLabel = formatDisplayScore(raw, displayMode, range, max, formatValue);
+      const tone = useTone && emphasis ? scoreEmphasisTone(raw, range) : null;
+      coords[model.slug] = coord;
+      points.push({
+        slug: model.slug,
+        name: model.name,
+        vendor: model.vendor,
+        rank: model.rank,
+        hidden: model.hidden,
+        coord,
+        displayLabel,
+        tone,
+      });
     }
-    const coord = safeDisplayCoordinate(model.score, displayMode, displays.compositeRange, displays.compositeMax);
-    const displayLabel = formatDisplayScore(model.score, displayMode, displays.compositeRange, displays.compositeMax, formatScore);
-    compositeCoords[model.slug] = coord;
-    compositePoints.push({
-      slug: model.slug,
-      name: model.name,
-      vendor: model.vendor,
-      rank: model.rank,
-      hidden: model.hidden,
-      coord,
-      displayLabel,
-      tone: null,
-    });
-  }
+
+    return {
+      coords,
+      order: sortPoints(points),
+      pointsBySlug: Object.fromEntries(points.map((point) => [point.slug, point])),
+      skippedModels: skipped,
+      unratedModels: unrated,
+    };
+  };
+
+  // 1. Composite axis
+  const compositeMapped = mapModelPoints(
+    (model) => model.score,
+    () => false,
+    displays.compositeRange,
+    displays.compositeMax,
+    formatScore,
+    false,
+  );
 
   axes.push({
     key: "composite",
@@ -174,57 +208,25 @@ export function buildRankingsAxes(
     precision: isPct ? 10 : 100,
     effectiveBaselineMax: null,
     maxCap,
-    coordsBySlug: compositeCoords,
-    order: sortPoints(compositePoints),
-    pointsBySlug: Object.fromEntries(compositePoints.map((point) => [point.slug, point])),
-    skippedModels: [],
-    unratedModels: compositeUnrated,
+    coordsBySlug: compositeMapped.coords,
+    order: compositeMapped.order,
+    pointsBySlug: compositeMapped.pointsBySlug,
+    skippedModels: compositeMapped.skippedModels,
+    unratedModels: compositeMapped.unratedModels,
   });
 
   // Helper to map one single numeric dimension into axis points & off-axis lists.
   const buildSingleDimensionData = (dimension: RankingDimension) => {
     const cell = displays.dimensions.get(dimension.id);
-    const range = cell?.range ?? null;
-    const max = cell?.max ?? 0;
-    const points: AxisModelPoint[] = [];
-    const coords: Record<string, number> = {};
-    const skipped: OffAxisModel[] = [];
-    const unrated: OffAxisModel[] = [];
-
-    for (const model of models) {
-      if (model.skips.includes(dimension.id)) {
-        skipped.push(toOffAxis(model));
-        continue;
-      }
-      const raw = model.scores[String(dimension.id)];
-      if (raw == null || !Number.isFinite(raw) || raw < 0) {
-        unrated.push(toOffAxis(model));
-        continue;
-      }
-      const coord = safeDisplayCoordinate(raw, displayMode, range, max);
-      const displayLabel = formatDisplayScore(raw, displayMode, range, max, formatDimension);
-      const tone = emphasis ? scoreEmphasisTone(raw, range) : null;
-      coords[model.slug] = coord;
-      points.push({
-        slug: model.slug,
-        name: model.name,
-        vendor: model.vendor,
-        rank: model.rank,
-        hidden: model.hidden,
-        coord,
-        displayLabel,
-        tone,
-      });
-    }
-
-    return {
-      points,
-      coords,
-      order: sortPoints(points),
-      pointsBySlug: Object.fromEntries(points.map((point) => [point.slug, point])),
-      skippedModels: skipped,
-      unratedModels: unrated,
-    };
+    const key = String(dimension.id);
+    return mapModelPoints(
+      (model) => model.scores[key],
+      (model) => model.skips.includes(dimension.id),
+      cell?.range ?? null,
+      cell?.max ?? 0,
+      formatDimension,
+      true,
+    );
   };
 
   // 2. Column-ordered group and dimension axes
@@ -269,33 +271,14 @@ export function buildRankingsAxes(
         });
       } else {
         const cell = displays.groups.get(group.name);
-        const range = cell?.range ?? null;
-        const max = cell?.max ?? 0;
-        const points: AxisModelPoint[] = [];
-        const coords: Record<string, number> = {};
-        const unrated: OffAxisModel[] = [];
-
-        for (const model of models) {
-          const val = groupValue(group, model.scores, baselines, model.skips, dimensions);
-          if (val == null || !Number.isFinite(val) || val < 0) {
-            unrated.push(toOffAxis(model));
-            continue;
-          }
-          const coord = safeDisplayCoordinate(val, displayMode, range, max);
-          const displayLabel = formatDisplayScore(val, displayMode, range, max, formatDimension);
-          const tone = emphasis ? scoreEmphasisTone(val, range) : null;
-          coords[model.slug] = coord;
-          points.push({
-            slug: model.slug,
-            name: model.name,
-            vendor: model.vendor,
-            rank: model.rank,
-            hidden: model.hidden,
-            coord,
-            displayLabel,
-            tone,
-          });
-        }
+        const mapped = mapModelPoints(
+          (model) => groupValue(group, model.scores, baselines, model.skips, dimensions),
+          () => false,
+          cell?.range ?? null,
+          cell?.max ?? 0,
+          formatDimension,
+          true,
+        );
 
         axes.push({
           key: `group:${group.name}`,
@@ -316,11 +299,11 @@ export function buildRankingsAxes(
           precision: 10,
           effectiveBaselineMax: null,
           maxCap,
-          coordsBySlug: coords,
-          order: sortPoints(points),
-          pointsBySlug: Object.fromEntries(points.map((point) => [point.slug, point])),
-          skippedModels: [],
-          unratedModels: unrated,
+          coordsBySlug: mapped.coords,
+          order: mapped.order,
+          pointsBySlug: mapped.pointsBySlug,
+          skippedModels: mapped.skippedModels,
+          unratedModels: mapped.unratedModels,
         });
       }
       continue;
@@ -358,7 +341,7 @@ export function buildRankingsAxes(
   return axes;
 }
 
-export interface AxisNeighborhood {
+interface AxisNeighborhood {
   targetStatus: "scored" | "skipped" | "unrated";
   windowOrder: string[];
   axisRank: number | null;
@@ -373,7 +356,7 @@ export interface AxisModelSlice {
   localDomain: AxisDomain;
 }
 
-export interface AxisModelHighlight {
+interface AxisModelHighlight {
   axisKey: string;
   title: string;
   groupName: string | null;
@@ -382,7 +365,7 @@ export interface AxisModelHighlight {
   axisTotal: number;
 }
 
-export interface AxisModelExportSummary {
+interface AxisModelExportSummary {
   model: RankingModel;
   totalModels: number;
   compositeDisplay: string;

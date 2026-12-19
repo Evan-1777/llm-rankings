@@ -44,7 +44,10 @@ export function ModelDetail() {
   const navigate = useNavigate();
   const session = useSession();
   const { dimensionScoreEmphasis, scorePercentageMode, scorePercentageMaxMode } = useDisplayPreferences();
-  const displayMode = { percentage: scorePercentageMode, maxShare: scorePercentageMaxMode };
+  const displayMode = useMemo(
+    () => ({ percentage: scorePercentageMode, maxShare: scorePercentageMaxMode }),
+    [scorePercentageMode, scorePercentageMaxMode],
+  );
   const [editOpen, setEditOpen] = useState(false);
   const { data, loading, error, reload } = useAsyncData(
     async (signal) => {

@@ -23,7 +23,10 @@ export function Compare() {
   useDocumentTitle("模型对比");
   const session = useSession();
   const { scorePercentageMode, scorePercentageMaxMode } = useDisplayPreferences();
-  const displayMode = { percentage: scorePercentageMode, maxShare: scorePercentageMaxMode };
+  const displayMode = useMemo(
+    () => ({ percentage: scorePercentageMode, maxShare: scorePercentageMaxMode }),
+    [scorePercentageMode, scorePercentageMaxMode],
+  );
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const editionParam = params.get("edition")?.trim() || undefined;

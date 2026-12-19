@@ -1,8 +1,9 @@
 import { useId } from "react";
 import type { Edition } from "../api/types";
+import ui from "./ui.module.css";
 import styles from "./EditionSwitcher.module.css";
 
-export interface EditionSwitcherProps {
+interface EditionSwitcherProps {
   editions: Edition[];
   value: string | null | undefined;
   onChange: (slug: string) => void;
@@ -51,7 +52,7 @@ export function EditionSwitcher({
           );
         })}
       </select>
-      {showStatusTags && !active.published ? <span className={styles.draftTag}>草稿</span> : null}
+      {showStatusTags && !active.published ? <span className={ui.draftBadge}>草稿</span> : null}
       {showStatusTags && active.isDefault ? <span className={styles.defaultTag}>默认</span> : null}
     </div>
   );

@@ -39,6 +39,20 @@ type ModelSummary struct {
 // modelColumns is the shared SELECT and Scan order for every model read.
 const modelColumns = "id, slug, name, vendor, notes, archived_at, commentary, commentary_public, commentary_at, created_at, updated_at"
 
+func applyModelTimestamps(m *Model, archived sql.NullString, created, updated string) error {
+	var err error
+	if m.ArchivedAt, err = stampOrNil(archived); err != nil {
+		return err
+	}
+	if m.CreatedAt, err = parseStamp(created); err != nil {
+		return err
+	}
+	if m.UpdatedAt, err = parseStamp(updated); err != nil {
+		return err
+	}
+	return nil
+}
+
 func scanModel(row rowScanner) (Model, error) {
 	var m Model
 	var archived sql.NullString
@@ -46,17 +60,34 @@ func scanModel(row rowScanner) (Model, error) {
 	if err := row.Scan(&m.ID, &m.Slug, &m.Name, &m.Vendor, &m.Notes, &archived, &m.Commentary, &m.CommentaryPublic, &m.CommentaryAt, &created, &updated); err != nil {
 		return m, err
 	}
-	var err error
-	if m.ArchivedAt, err = stampOrNil(archived); err != nil {
-		return m, err
-	}
-	if m.CreatedAt, err = parseStamp(created); err != nil {
-		return m, err
-	}
-	if m.UpdatedAt, err = parseStamp(updated); err != nil {
+	if err := applyModelTimestamps(&m, archived, created, updated); err != nil {
 		return m, err
 	}
 	return m, nil
+}
+
+// ListRankingModelsForEdition returns the lightweight identity and hidden state
+// of unarchived models participating in editionID, avoiding score aggregations.
+func (s *Store) ListRankingModelsForEdition(ctx context.Context, editionID int64) ([]ModelSummary, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT m.id, m.slug, m.name, m.vendor, em.hidden
+		FROM edition_models em
+		JOIN models m ON m.id = em.model_id
+		WHERE em.edition_id = ? AND m.archived_at IS NULL
+		ORDER BY m.name COLLATE NOCASE, m.slug`, editionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []ModelSummary
+	for rows.Next() {
+		var m ModelSummary
+		if err := rows.Scan(&m.ID, &m.Slug, &m.Name, &m.Vendor, &m.Hidden); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }
 
 // ListModelsForEdition returns unarchived models participating in editionID ordered
@@ -90,14 +121,7 @@ func (s *Store) ListModelsForEdition(ctx context.Context, editionID int64) ([]Mo
 		if err := rows.Scan(&m.ID, &m.Slug, &m.Name, &m.Vendor, &m.Notes, &m.Hidden, &archived, &m.Commentary, &m.CommentaryPublic, &m.CommentaryAt, &created, &updated, &m.ScoreCount, &m.ScoredDimensions); err != nil {
 			return nil, err
 		}
-		var err error
-		if m.ArchivedAt, err = stampOrNil(archived); err != nil {
-			return nil, err
-		}
-		if m.CreatedAt, err = parseStamp(created); err != nil {
-			return nil, err
-		}
-		if m.UpdatedAt, err = parseStamp(updated); err != nil {
+		if err := applyModelTimestamps(&m.Model, archived, created, updated); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -130,14 +154,7 @@ func (s *Store) ListGlobalModels(ctx context.Context, includeArchived bool) ([]M
 		if err := rows.Scan(&m.ID, &m.Slug, &m.Name, &m.Vendor, &m.Notes, &archived, &m.Commentary, &m.CommentaryPublic, &m.CommentaryAt, &created, &updated, &m.EditionCount, &m.ScoreCount); err != nil {
 			return nil, err
 		}
-		var err error
-		if m.ArchivedAt, err = stampOrNil(archived); err != nil {
-			return nil, err
-		}
-		if m.CreatedAt, err = parseStamp(created); err != nil {
-			return nil, err
-		}
-		if m.UpdatedAt, err = parseStamp(updated); err != nil {
+		if err := applyModelTimestamps(&m.Model, archived, created, updated); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

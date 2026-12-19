@@ -761,7 +761,7 @@ export function DimensionAxis() {
         </div>
       ) : null}
 
-      <div className={styles.editBar} role="region" aria-label="标尺轴保存栏">
+      <div className={ui.editBar} role="region" aria-label="标尺轴保存栏">
         <div className={`shell ${styles.editBarInner}`}>
           <div className={styles.editStatus} aria-live="polite">
             <span className={styles.editCount}>

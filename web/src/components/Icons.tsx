@@ -72,7 +72,7 @@ const icons = {
   collapse: <path d="M3 6.5h3.5V3M13 9.5H9.5V13M6.5 6.5 2.5 2.5M9.5 9.5l4 4" />,
 } satisfies Record<string, ReactNode>;
 
-export type IconName = keyof typeof icons;
+type IconName = keyof typeof icons;
 
 export function Icon({ name, size = 16, className }: { name: IconName; size?: number; className?: string }) {
   return (

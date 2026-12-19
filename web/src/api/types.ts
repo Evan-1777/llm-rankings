@@ -1,4 +1,4 @@
-export interface Counts {
+interface Counts {
   models: number;
   scoredModels: number;
   dimensions: number;

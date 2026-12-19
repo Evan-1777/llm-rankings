@@ -694,3 +694,49 @@ func TestImputationModesAndUnratedAntiPollution(t *testing.T) {
 		t.Fatalf("skip without candidates = %+v", empty)
 	}
 }
+
+func BenchmarkCompute(b *testing.B) {
+	const numModels, numDims = 50, 20
+	dimensions := make([]Dimension, numDims)
+	for di := 0; di < numDims; di++ {
+		var base *float64
+		if di%3 == 0 {
+			v := 100.0
+			base = &v
+		}
+		dimensions[di] = Dimension{ID: int64(di + 1), Name: "D", Weight: 5, BaselineMax: base}
+	}
+	models := make([]Model, numModels)
+	var allScores []Score
+	var allSkips []Skip
+	for mi := 0; mi < numModels; mi++ {
+		models[mi] = Model{ID: int64(mi + 1), Slug: "m", Name: "M", Hidden: mi%10 == 0}
+		for di := 0; di < numDims; di++ {
+			if (mi+di)%13 == 0 {
+				allSkips = append(allSkips, Skip{ModelID: int64(mi + 1), DimensionID: int64(di + 1)})
+				continue
+			}
+			if (mi+di)%11 == 0 {
+				continue
+			}
+			allScores = append(allScores, Score{
+				ModelID:     int64(mi + 1),
+				DimensionID: int64(di + 1),
+				Value:       float64(50 + (mi*7+di*3)%50),
+			})
+		}
+	}
+	in := Input{
+		Dimensions:    dimensions,
+		Models:        models,
+		Scores:        allScores,
+		Skips:         allSkips,
+		SkipPolicy:    DefaultSkipPolicy(),
+		UnratedPolicy: ImputationPolicy{Mode: ImputeMeanPct, Percent: 50},
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = Compute(in)
+	}
+}

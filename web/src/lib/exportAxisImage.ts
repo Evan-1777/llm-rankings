@@ -13,12 +13,18 @@ import {
 } from "../domain/rankingsAxis.ts";
 import { formatDimension, formatEditionPolicySummary } from "../domain/ranking.ts";
 import {
+  createExportCanvas,
+  defaultMeasureText,
   downloadCanvasAsPng,
+  drawBadge,
   EXPORT_DENSITY,
   EXPORT_TOKENS,
+  formatExportDate,
   toneFill,
-  type ExportDisplay,
-} from "./exportImage.ts";
+  truncateText,
+  type TextMeasurer,
+} from "./exportCanvas.ts";
+import type { ExportDisplay } from "./exportImage.ts";
 import { boardDisplays, displayScoreLabel } from "./scoreEmphasis.ts";
 
 const CANVAS_WIDTH = 1200;
@@ -42,20 +48,18 @@ const MIN_PLOT_HEIGHT = 116;
 const MAX_CHIP_WIDTH = 196;
 const MIN_CHIP_WIDTH = 72;
 
-export type TextMeasurer = (text: string, font: string) => number;
-
-export interface AxisCardBox {
+interface AxisCardBox {
   x: number;
   y: number;
   width: number;
   height: number;
 }
 
-export interface SummaryCardLayout extends AxisCardBox {
+interface SummaryCardLayout extends AxisCardBox {
   fullWidth: boolean;
 }
 
-export interface PlannedAxisCard {
+interface PlannedAxisCard {
   slice: AxisModelSlice;
   box: AxisCardBox;
   axisLayout: HorizontalAxisLayout | null;
@@ -63,30 +67,11 @@ export interface PlannedAxisCard {
   chipLabels: Record<string, string>;
 }
 
-export interface AxisExportLayout {
+interface AxisExportLayout {
   width: number;
   height: number;
   summaryCard: SummaryCardLayout;
   cards: PlannedAxisCard[];
-}
-
-function defaultMeasureText(text: string): number {
-  let width = 0;
-  for (const ch of text) {
-    width += /[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef\u3000-\u303f]/.test(ch) ? 11.5 : 6.8;
-  }
-  return width;
-}
-
-function truncateText(text: string, maxWidth: number, font: string, measure: TextMeasurer): string {
-  if (maxWidth <= 0) return "";
-  if (measure(text, font) <= maxWidth) return text;
-  const chars = Array.from(text);
-  let end = chars.length;
-  while (end > 1 && measure(`${chars.slice(0, end).join("")}…`, font) > maxWidth) {
-    end -= 1;
-  }
-  return end > 0 ? `${chars.slice(0, end).join("")}…` : "…";
 }
 
 function fitChipLabel(
@@ -137,7 +122,7 @@ function formatAxisTick(value: number, isPercentage: boolean): string {
  * pair the summary card beside the composite axis on row 1, while even counts place
  * a compact full-width summary banner above paired axis rows.
  */
-export function planAxisExportLayout(
+function planAxisExportLayout(
   exportData: AxisModelExportData,
   measure: TextMeasurer = defaultMeasureText,
 ): AxisExportLayout {
@@ -253,29 +238,6 @@ export function planAxisExportLayout(
 
   const totalHeight = y - ROW_GAP + 20 + FOOTER_HEIGHT;
   return { width: CANVAS_WIDTH, height: totalHeight, summaryCard, cards };
-}
-
-function drawBadge(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  text: string,
-  tone: "neutral" | "signal",
-  measure: TextMeasurer,
-): number {
-  const font = `10px ${EXPORT_TOKENS.mono}`;
-  ctx.font = font;
-  const textWidth = measure(text, font);
-  const width = Math.ceil(textWidth + 10);
-  const height = 18;
-  ctx.fillStyle = tone === "signal" ? EXPORT_TOKENS.signalSoft : EXPORT_TOKENS.surface;
-  ctx.fillRect(x, y, width, height);
-  ctx.strokeStyle = tone === "signal" ? EXPORT_TOKENS.signal : EXPORT_TOKENS.rule;
-  ctx.lineWidth = 1;
-  ctx.strokeRect(x, y, width, height);
-  ctx.fillStyle = tone === "signal" ? EXPORT_TOKENS.signal : EXPORT_TOKENS.ink3;
-  ctx.fillText(text, x + 5, y + 12.5);
-  return width;
 }
 
 function drawSummaryCard(
@@ -754,10 +716,10 @@ export async function downloadAxisModelImage(
   display: ExportDisplay,
   now = new Date(),
 ): Promise<void> {
-  const canvas = document.createElement("canvas");
+  const canvas = createExportCanvas();
   renderAxisExportCanvas(canvas, rankings, targetSlug, display, now);
   await downloadCanvasAsPng(
     canvas,
-    `llm-rank-${rankings.edition?.slug ?? "board"}-axis-${targetSlug}-${now.toISOString().slice(0, 10)}.png`,
+    `llm-rank-${rankings.edition?.slug ?? "board"}-axis-${targetSlug}-${formatExportDate(now)}.png`,
   );
 }

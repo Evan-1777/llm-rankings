@@ -1,20 +1,15 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError, api, errorMessage } from "../api/client";
 import type { RankingDimension, RankingModel, Rankings as RankingsData } from "../api/types";
-import { AxisExportModelDialog } from "../components/AxisExportModelDialog";
-import { BoardExportDialog } from "../components/BoardExportDialog";
 import { Button, IconButton } from "../components/Button";
-import { DetailDrawer, type DetailTarget } from "../components/DetailDrawer";
+import type { DetailTarget } from "../components/DetailDrawer";
 import { DimensionScore } from "../components/DimensionScore";
 import scoreStyles from "../components/DimensionScore.module.css";
 import { EditionSwitcher } from "../components/EditionSwitcher";
 import { Icon } from "../components/Icons";
-import { ModelDialog } from "../components/ModelDialog";
+import { LazyRankingNotes } from "../components/LazyRankingNotes";
 import { PageHeading } from "../components/PageHeading";
-import { RankingsAxisView } from "../components/RankingsAxisView";
-import { RankingNotes } from "../components/RankingNotes";
-import { ScoreDialog } from "../components/ScoreDialog";
 import { SortButton } from "../components/SortButton";
 import { EmptyState, ErrorState, PageLoading } from "../components/States";
 import { useToast } from "../components/Toast";
@@ -32,15 +27,32 @@ import {
   type SortDir,
 } from "../domain/ranking";
 import { useAsyncData } from "../hooks/useAsyncData";
-import { downloadAxisModelImage } from "../lib/exportAxisImage";
-import { downloadGeminiRankingsImage, type GeminiExportPalette } from "../lib/exportGeminiImage";
-import { downloadRankingsImage } from "../lib/exportImage";
+import type { GeminiExportPalette } from "../lib/exportGeminiImage";
 import { boardDisplays, displayScoreLabel, formatDisplayScore } from "../lib/scoreEmphasis";
 import { formatClock, monthKicker, rankLabel } from "../lib/format";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
 import { useDisplayPreferences } from "../preferences/DisplayPreferences";
 import { useSession } from "../session/SessionProvider";
 import styles from "./Rankings.module.css";
+
+const AxisExportModelDialog = lazy(() =>
+  import("../components/AxisExportModelDialog").then((m) => ({ default: m.AxisExportModelDialog })),
+);
+const BoardExportDialog = lazy(() =>
+  import("../components/BoardExportDialog").then((m) => ({ default: m.BoardExportDialog })),
+);
+const DetailDrawer = lazy(() =>
+  import("../components/DetailDrawer").then((m) => ({ default: m.DetailDrawer })),
+);
+const ModelDialog = lazy(() =>
+  import("../components/ModelDialog").then((m) => ({ default: m.ModelDialog })),
+);
+const RankingsAxisView = lazy(() =>
+  import("../components/RankingsAxisView").then((m) => ({ default: m.RankingsAxisView })),
+);
+const ScoreDialog = lazy(() =>
+  import("../components/ScoreDialog").then((m) => ({ default: m.ScoreDialog })),
+);
 
 interface SortState {
   key: string;
@@ -132,7 +144,10 @@ function ColumnHead({
 export function Rankings() {
   const session = useSession();
   const { dimensionScoreEmphasis, scorePercentageMode, scorePercentageMaxMode } = useDisplayPreferences();
-  const displayMode = { percentage: scorePercentageMode, maxShare: scorePercentageMaxMode };
+  const displayMode = useMemo(
+    () => ({ percentage: scorePercentageMode, maxShare: scorePercentageMaxMode }),
+    [scorePercentageMode, scorePercentageMaxMode],
+  );
   const toast = useToast();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -163,13 +178,13 @@ export function Rankings() {
   const rankingNotes = data?.edition?.rankingNotes ?? "";
   // "已评分" means at least one rated, weighted, non-skipped dimension, matching
   // the bootstrap summary and the workbench column.
-  const scoredCount = models.filter((model) => model.scoredCount > 0).length;
+  const scoredCount = useMemo(() => models.filter((model) => model.scoredCount > 0).length, [models]);
   const columns = useMemo(() => boardColumns(dimensions), [dimensions]);
   // The board converts with the snapshot's effective baselines, so hidden
   // models that hold a maximum keep the visible group values in step.
   const baselines = useMemo(() => snapshotBaselines(dimensions), [dimensions]);
-  const sort = resolveSort(params, columns);
-  const compareSlugs = resolveCompare(params, models);
+  const sort = useMemo(() => resolveSort(params, columns), [params, columns]);
+  const compareSlugs = useMemo(() => resolveCompare(params, models), [params, models]);
   const sortedModels = useMemo(
     () => sortRows(models, sort.key, sort.dir, { groups: columns.groups, baselines, dimensions }),
     [models, sort.key, sort.dir, columns, baselines, dimensions],
@@ -299,18 +314,19 @@ export function Rankings() {
     setParams(next);
   };
 
-  const handleFocusAxisChange = (axisKey: string | null) => {
+  const handleFocusAxisChange = useCallback((axisKey: string | null) => {
     const next = new URLSearchParams(params);
     next.set("view", "axis");
     if (axisKey) next.set("axis", axisKey);
     else next.delete("axis");
     setParams(next);
-  };
+  }, [params, setParams]);
 
-  const exportImage = async (): Promise<boolean> => {
+  const exportImage = useCallback(async (): Promise<boolean> => {
     if (!data || exporting) return false;
     setExporting(true);
     try {
+      const { downloadRankingsImage } = await import("../lib/exportImage");
       await downloadRankingsImage(data, { ...displayMode, emphasis: dimensionScoreEmphasis });
       toast("图片已导出");
       return true;
@@ -320,9 +336,9 @@ export function Rankings() {
     } finally {
       setExporting(false);
     }
-  };
+  }, [data, dimensionScoreEmphasis, displayMode, exporting, toast]);
 
-  const exportGeminiImage = async (exportOptions: {
+  const exportGeminiImage = useCallback(async (exportOptions: {
     rankings: RankingsData;
     selectedSlugs: string[];
     focusSlug: string | null;
@@ -331,6 +347,7 @@ export function Rankings() {
     if (exporting) return false;
     setExporting(true);
     try {
+      const { downloadGeminiRankingsImage } = await import("../lib/exportGeminiImage");
       await downloadGeminiRankingsImage(exportOptions.rankings, {
         selectedSlugs: exportOptions.selectedSlugs,
         focusSlug: exportOptions.focusSlug,
@@ -345,12 +362,13 @@ export function Rankings() {
     } finally {
       setExporting(false);
     }
-  };
+  }, [displayMode, exporting, toast]);
 
-  const exportAxisModel = async (slug: string) => {
+  const exportAxisModel = useCallback(async (slug: string) => {
     if (!data || exporting) return;
     setExporting(true);
     try {
+      const { downloadAxisModelImage } = await import("../lib/exportAxisImage");
       await downloadAxisModelImage(data, slug, { ...displayMode, emphasis: dimensionScoreEmphasis });
       toast("视角图已导出");
     } catch (caught) {
@@ -358,19 +376,26 @@ export function Rankings() {
     } finally {
       setExporting(false);
     }
-  };
+  }, [data, dimensionScoreEmphasis, displayMode, exporting, toast]);
+
+  const handleOpenScore = useCallback((model: RankingModel) => setScoreTarget(model), []);
+  const handleExportAxisModel = useCallback((slug: string) => void exportAxisModel(slug), [exportAxisModel]);
 
   const compositeLabel = displayScoreLabel(displayMode, "综合分", "综合强度", "综合占比");
   const percentageLabel = displayScoreLabel(displayMode, "加权平均", "相对强度", "最高分占比");
-  const compositeNote = !scorePercentageMode
-    ? "加权平均 / 全部模型"
-    : scorePercentageMaxMode
-      ? displays.compositeMax > 0
-        ? "最高分占比 / 100% = 同项最高分"
-        : "最高分占比 / 需有大于 0 的分值"
-      : displays.compositeRange
-        ? "相对强度 / 100% = 最强"
-        : "相对强度 / 需至少两个不同分值";
+  const compositeNote = useMemo(
+    () =>
+      !scorePercentageMode
+        ? "加权平均 / 全部模型"
+        : scorePercentageMaxMode
+          ? displays.compositeMax > 0
+            ? "最高分占比 / 100% = 同项最高分"
+            : "最高分占比 / 需有大于 0 的分值"
+          : displays.compositeRange
+            ? "相对强度 / 100% = 最强"
+            : "相对强度 / 需至少两个不同分值",
+    [displays.compositeMax, displays.compositeRange, scorePercentageMaxMode, scorePercentageMode],
+  );
 
   const editionQuery = activeEditionSlug ? `?edition=${encodeURIComponent(activeEditionSlug)}` : "";
 
@@ -455,26 +480,28 @@ export function Rankings() {
       );
     } else if (viewMode === "axis") {
       content = (
-        <RankingsAxisView
-          dimensions={dimensions}
-          models={models}
-          totalWeight={data.totalWeight}
-          editionSlug={activeEditionSlug}
-          displayMode={displayMode}
-          displays={displays}
-          emphasis={dimensionScoreEmphasis}
-          authenticated={session.authenticated}
-          compareSlugs={compareSlugs}
-          focusedAxisKey={focusedAxisKey}
-          lockedSlug={lockedAxisSlug}
-          exporting={exporting}
-          onLockedSlugChange={setLockedAxisSlug}
-          onFocusAxisChange={handleFocusAxisChange}
-          onToggleCompare={toggleCompare}
-          onOpenDetail={setDetail}
-          onOpenScore={session.authenticated ? (model) => setScoreTarget(model) : undefined}
-          onExportModel={(slug) => void exportAxisModel(slug)}
-        />
+        <Suspense fallback={<PageLoading label="正在加载数轴视图" />}>
+          <RankingsAxisView
+            dimensions={dimensions}
+            models={models}
+            totalWeight={data.totalWeight}
+            editionSlug={activeEditionSlug}
+            displayMode={displayMode}
+            displays={displays}
+            emphasis={dimensionScoreEmphasis}
+            authenticated={session.authenticated}
+            compareSlugs={compareSlugs}
+            focusedAxisKey={focusedAxisKey}
+            lockedSlug={lockedAxisSlug}
+            exporting={exporting}
+            onLockedSlugChange={setLockedAxisSlug}
+            onFocusAxisChange={handleFocusAxisChange}
+            onToggleCompare={toggleCompare}
+            onOpenDetail={setDetail}
+            onOpenScore={session.authenticated ? handleOpenScore : undefined}
+            onExportModel={handleExportAxisModel}
+          />
+        </Suspense>
       );
     } else {
       content = (
@@ -643,7 +670,7 @@ export function Rankings() {
             onChange={selectEdition}
             showStatusTags={session.authenticated}
           />
-          {data?.edition && !data.edition.published ? <span className={styles.draftBadge}>未公开草稿</span> : null}
+          {data?.edition && !data.edition.published ? <span className={ui.draftBadge}>未公开草稿</span> : null}
           <span className={ui.sectionMeta}>{compositeNote} · {formatEditionPolicySummary(data?.edition)}</span>
           {dimensionScoreEmphasis ? (
             <span className={ui.legend}>
@@ -710,7 +737,7 @@ export function Rankings() {
 
       {content}
 
-      {data && !error ? <RankingNotes content={rankingNotes} className={styles.notes} /> : null}
+      {data && !error ? <LazyRankingNotes content={rankingNotes} className={styles.notes} /> : null}
 
       {compareSlugs.length > 0 && data ? (
         <div className={styles.compareBar} role="region" aria-label="对比选择">
@@ -746,59 +773,61 @@ export function Rankings() {
         </div>
       ) : null}
 
-      {scoreTarget && data ? (
-        <ScoreDialog
-          open
-          model={scoreTarget}
-          rankings={data}
-          onClose={() => setScoreTarget(null)}
-          onSaved={refreshAll}
-        />
-      ) : null}
-      {modelOpen ? (
-        <ModelDialog open models={models} editionSlug={activeEditionSlug} onClose={() => setModelOpen(false)} onSaved={refreshAll} />
-      ) : null}
-      {axisPickerOpen && data ? (
-        <AxisExportModelDialog
-          open
-          editionName={data.edition?.name ?? "综合排行"}
-          models={models}
-          preselectedSlug={lockedAxisSlug}
-          displayMode={displayMode}
-          displays={displays}
-          onSelect={(slug) => {
-            setAxisPickerOpen(false);
-            void exportAxisModel(slug);
-          }}
-          onClose={() => setAxisPickerOpen(false)}
-        />
-      ) : null}
-      {session.authenticated && data ? (
-        <BoardExportDialog
-          open={boardExportOpen}
-          publicRankings={data}
-          compareSlugs={compareSlugs}
-          displayMode={displayMode}
-          emphasisEnabled={dimensionScoreEmphasis}
-          adminRankings={adminExportRankings}
-          adminLoading={adminExportLoading}
-          adminError={adminExportError}
-          onRetryAdminRankings={() => setAdminReloadToken((token) => token + 1)}
-          exporting={exporting}
-          onExportBoard={exportImage}
-          onExportGemini={exportGeminiImage}
-          onClose={() => setBoardExportOpen(false)}
-        />
-      ) : null}
-      {detail ? (
-        <DetailDrawer
-          key={`${detail.kicker}:${detail.title}`}
-          target={detail}
-          rows={models}
-          imputation={data?.edition}
-          onClose={() => setDetail(null)}
-        />
-      ) : null}
+      <Suspense fallback={null}>
+        {scoreTarget && data ? (
+          <ScoreDialog
+            open
+            model={scoreTarget}
+            rankings={data}
+            onClose={() => setScoreTarget(null)}
+            onSaved={refreshAll}
+          />
+        ) : null}
+        {modelOpen ? (
+          <ModelDialog open models={models} editionSlug={activeEditionSlug} onClose={() => setModelOpen(false)} onSaved={refreshAll} />
+        ) : null}
+        {axisPickerOpen && data ? (
+          <AxisExportModelDialog
+            open
+            editionName={data.edition?.name ?? "综合排行"}
+            models={models}
+            preselectedSlug={lockedAxisSlug}
+            displayMode={displayMode}
+            displays={displays}
+            onSelect={(slug) => {
+              setAxisPickerOpen(false);
+              void exportAxisModel(slug);
+            }}
+            onClose={() => setAxisPickerOpen(false)}
+          />
+        ) : null}
+        {session.authenticated && data && boardExportOpen ? (
+          <BoardExportDialog
+            open={boardExportOpen}
+            publicRankings={data}
+            compareSlugs={compareSlugs}
+            displayMode={displayMode}
+            emphasisEnabled={dimensionScoreEmphasis}
+            adminRankings={adminExportRankings}
+            adminLoading={adminExportLoading}
+            adminError={adminExportError}
+            onRetryAdminRankings={() => setAdminReloadToken((token) => token + 1)}
+            exporting={exporting}
+            onExportBoard={exportImage}
+            onExportGemini={exportGeminiImage}
+            onClose={() => setBoardExportOpen(false)}
+          />
+        ) : null}
+        {detail ? (
+          <DetailDrawer
+            key={`${detail.kicker}:${detail.title}`}
+            target={detail}
+            rows={models}
+            imputation={data?.edition}
+            onClose={() => setDetail(null)}
+          />
+        ) : null}
+      </Suspense>
     </div>
   );
 }

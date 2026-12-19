@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { api, ApiError, errorMessage } from "../api/client";
+import { api } from "../api/client";
 import type { ModelSummary } from "../api/types";
+import { useDialogForm } from "../hooks/useDialogForm";
 import { slugFromName } from "../lib/format";
 import { Button } from "./Button";
 import { Dialog, DialogHeader } from "./Dialog";
@@ -31,9 +32,7 @@ export function ModelDialog({ open, model = null, models = [], editionSlug, onCl
   const [notes, setNotes] = useState("");
   const [slugTouched, setSlugTouched] = useState(false);
   const [customVendor, setCustomVendor] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [saveError, setSaveError] = useState("");
-  const [saving, setSaving] = useState(false);
+  const { errors, formError: saveError, busy: saving, reset, runSubmit } = useDialogForm();
   const toast = useToast();
 
   useEffect(() => {
@@ -47,9 +46,8 @@ export function ModelDialog({ open, model = null, models = [], editionSlug, onCl
     setNotes(model?.notes ?? "");
     setSlugTouched(Boolean(model));
     setCustomVendor(false);
-    setErrors({});
-    setSaveError("");
-  }, [open, model]);
+    reset();
+  }, [open, model, reset]);
 
   const vendorChoices = useMemo(() => {
     const seen = new Set<string>();
@@ -104,12 +102,7 @@ export function ModelDialog({ open, model = null, models = [], editionSlug, onCl
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const nextErrors = validate();
-    setErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0) return;
-    setSaving(true);
-    setSaveError("");
-    try {
+    await runSubmit(validate, async () => {
       if (model) {
         await api.updateModel(model.slug, {
           name: name.trim(),
@@ -132,12 +125,7 @@ export function ModelDialog({ open, model = null, models = [], editionSlug, onCl
       }
       onSaved();
       onClose();
-    } catch (error) {
-      if (error instanceof ApiError && error.fields) setErrors(error.fields);
-      setSaveError(errorMessage(error));
-    } finally {
-      setSaving(false);
-    }
+    });
   };
 
   return (

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -20,13 +21,113 @@ type rankingSnapshot struct {
 	updatedAt  *time.Time
 }
 
-// loadRanking computes one edition's full board in memory for each request.
+func (s *Server) resolveEditionCached(ctx context.Context, requestedSlug string, isAdmin bool) (*store.Edition, error) {
+	if requestedSlug != "" {
+		key := strings.ToLower(requestedSlug)
+		s.cache.mu.RLock()
+		ed, ok := s.cache.editions[key]
+		ver := s.cache.version
+		s.cache.mu.RUnlock()
+		if ok {
+			if !ed.Published && !isAdmin {
+				return nil, store.ErrNotFound
+			}
+			copyEd := ed
+			return &copyEd, nil
+		}
+		fetched, err := s.store.EditionBySlug(ctx, requestedSlug)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.mu.Lock()
+		if s.cache.version == ver {
+			s.cache.editions[strings.ToLower(fetched.Slug)] = fetched
+		}
+		s.cache.mu.Unlock()
+		if !fetched.Published && !isAdmin {
+			return nil, store.ErrNotFound
+		}
+		return &fetched, nil
+	}
+
+	s.cache.mu.RLock()
+	if isAdmin && s.cache.adminDefaultSet {
+		ed := s.cache.adminDefault
+		s.cache.mu.RUnlock()
+		if ed == nil {
+			return nil, nil
+		}
+		copyEd := *ed
+		return &copyEd, nil
+	}
+	if !isAdmin && s.cache.pubDefaultSet {
+		ed := s.cache.pubDefault
+		s.cache.mu.RUnlock()
+		if ed == nil {
+			return nil, nil
+		}
+		copyEd := *ed
+		return &copyEd, nil
+	}
+	ver := s.cache.version
+	s.cache.mu.RUnlock()
+
+	resolved, err := s.store.ResolveEdition(ctx, "", isAdmin)
+	if err != nil {
+		return nil, err
+	}
+	s.cache.mu.Lock()
+	if s.cache.version == ver {
+		var copyPtr *store.Edition
+		if resolved != nil {
+			c := *resolved
+			copyPtr = &c
+			s.cache.editions[strings.ToLower(c.Slug)] = c
+		}
+		if isAdmin {
+			s.cache.adminDefault = copyPtr
+			s.cache.adminDefaultSet = true
+		} else {
+			s.cache.pubDefault = copyPtr
+			s.cache.pubDefaultSet = true
+		}
+	}
+	s.cache.mu.Unlock()
+	return resolved, nil
+}
+
+func (s *Server) loadRankingCached(ctx context.Context, ed store.Edition) (rankingSnapshot, error) {
+	s.cache.mu.RLock()
+	if snap, ok := s.cache.snapshots[ed.ID]; ok {
+		s.cache.mu.RUnlock()
+		return snap, nil
+	}
+	ver := s.cache.version
+	s.cache.mu.RUnlock()
+
+	snap, err := s.loadRanking(ctx, ed)
+	if err != nil {
+		return rankingSnapshot{}, err
+	}
+	s.cache.mu.Lock()
+	if s.cache.version == ver {
+		if len(s.cache.snapshots) >= maxRankingsCacheEntries {
+			clear(s.cache.snapshots)
+			clear(s.cache.rankingsJSON)
+		}
+		s.cache.snapshots[ed.ID] = snap
+	}
+	s.cache.mu.Unlock()
+	return snap, nil
+}
+
+// loadRanking computes one edition's full board in memory from lightweight queries.
 func (s *Server) loadRanking(ctx context.Context, ed store.Edition) (rankingSnapshot, error) {
 	dims, err := s.store.ListDimensions(ctx, ed.ID, false)
 	if err != nil {
 		return rankingSnapshot{}, err
 	}
-	models, err := s.store.ListModelsForEdition(ctx, ed.ID)
+	models, err := s.store.ListRankingModelsForEdition(ctx, ed.ID)
 	if err != nil {
 		return rankingSnapshot{}, err
 	}
@@ -125,7 +226,7 @@ func (s *Server) handleRankings(w http.ResponseWriter, r *http.Request) {
 		ed = &resolved
 	} else {
 		var err error
-		ed, err = s.store.ResolveEdition(r.Context(), requestedEdition, admin)
+		ed, err = s.resolveEditionCached(r.Context(), requestedEdition, admin)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				writeError(w, http.StatusNotFound, "not_found", "期次不存在或未公开")
@@ -147,7 +248,19 @@ func (s *Server) handleRankings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	snapshot, err := s.loadRanking(r.Context(), *ed)
+	cacheKey := rankingCacheKey{editionID: ed.ID, includeHidden: includeHidden}
+	s.cache.mu.RLock()
+	cachedPayload, ok := s.cache.rankingsJSON[cacheKey]
+	ver := s.cache.version
+	s.cache.mu.RUnlock()
+	if ok {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(cachedPayload)
+		return
+	}
+
+	snapshot, err := s.loadRankingCached(r.Context(), *ed)
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -213,18 +326,34 @@ func (s *Server) handleRankings(w http.ResponseWriter, r *http.Request) {
 
 	var updatedAt *string
 	if snapshot.updatedAt != nil {
-		value := snapshot.updatedAt.UTC().Format(time.RFC3339)
+		value := formatTimeRFC3339(*snapshot.updatedAt)
 		updatedAt = &value
 	}
 
 	edResp := toEditionResponse(snapshot.edition)
-	writeJSON(w, http.StatusOK, rankingsResponse{
+	payload, err := json.Marshal(rankingsResponse{
 		Edition:     &edResp,
 		TotalWeight: snapshot.result.TotalWeight,
 		UpdatedAt:   updatedAt,
 		Dimensions:  dimensions,
 		Models:      models,
 	})
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	s.cache.mu.Lock()
+	if s.cache.version == ver {
+		if len(s.cache.rankingsJSON) >= maxRankingsCacheEntries {
+			clear(s.cache.rankingsJSON)
+		}
+		s.cache.rankingsJSON[cacheKey] = payload
+	}
+	s.cache.mu.Unlock()
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
 }
 
 func toDomainDimensions(dims []store.Dimension) []domain.Dimension {

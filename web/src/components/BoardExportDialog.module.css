@@ -328,23 +328,6 @@
   gap: 10px;
 }
 
-.searchInput {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 36px;
-  border: 1px solid var(--rule);
-  background: var(--surface);
-  padding: 6px 10px;
-  font-size: 13px;
-  border-radius: 0;
-}
-
-.searchInput:focus-visible {
-  border-color: var(--ink);
-  outline: 2px solid var(--ink);
-  outline-offset: 0;
-}
-
 .candidateList {
   max-height: 228px;
   overflow-y: auto;

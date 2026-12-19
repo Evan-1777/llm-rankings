@@ -553,7 +553,7 @@ export function Workbench() {
       </div>
 
       {editing ? (
-        <div className={styles.editBar} role="region" aria-label="快捷编辑操作">
+        <div className={ui.editBar} role="region" aria-label="快捷编辑操作">
           <div className={`shell ${styles.editBarInner}`}>
             <div className={styles.editStatus} aria-live="polite">
               <span className={styles.editCount}>{plan.changes.length} 项改动待保存</span>

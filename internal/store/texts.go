@@ -2,8 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"time"
 )
 
@@ -65,42 +63,36 @@ func (s *Store) TextsForEdition(ctx context.Context, editionID int64) ([]Dimensi
 	return out, rows.Err()
 }
 
-// SetDimensionText writes a model's text for a text dimension. Empty content
+// AllTexts returns every dimension text grouped by edition ID, for bulk export.
+func (s *Store) AllTexts(ctx context.Context) (map[int64][]DimensionText, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT d.edition_id, dt.model_id, dt.dimension_id, dt.content, dt.updated_at
+		FROM dimension_texts dt
+		JOIN dimensions d ON d.id = dt.dimension_id
+		ORDER BY d.edition_id, dt.model_id, dt.dimension_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]DimensionText{}
+	for rows.Next() {
+		var editionID int64
+		var text DimensionText
+		var updated string
+		if err := rows.Scan(&editionID, &text.ModelID, &text.DimensionID, &text.Content, &updated); err != nil {
+			return nil, err
+		}
+		if text.UpdatedAt, err = parseStamp(updated); err != nil {
+			return nil, err
+		}
+		out[editionID] = append(out[editionID], text)
+	}
+	return out, rows.Err()
+}
+
 // removes the record. Archived models, dimensions, numeric dimensions and
 // non-participating models are rejected.
 func (s *Store) SetDimensionText(ctx context.Context, modelSlug string, dimensionID int64, content string) error {
-	var modelID int64
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM models WHERE slug = ? COLLATE NOCASE AND archived_at IS NULL`, modelSlug).Scan(&modelID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-
-	var editionID int64
-	var archived sql.NullString
-	var textMode bool
-	err = s.db.QueryRowContext(ctx, `SELECT edition_id, archived_at, text_mode FROM dimensions WHERE id = ?`, dimensionID).Scan(&editionID, &archived, &textMode)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	// Archived dimensions are treated as missing by the text endpoint so a
-	// stale editor cannot resurrect text on a retired dimension.
-	if archived.Valid {
-		return ErrNotFound
-	}
-	if !textMode {
-		return ErrNumericDimension
-	}
-	var joined int
-	err = s.db.QueryRowContext(ctx, `SELECT 1 FROM edition_models WHERE edition_id = ? AND model_id = ?`, editionID, modelID).Scan(&joined)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotInEdition
-	}
+	modelID, err := s.resolveWriteTarget(ctx, modelSlug, dimensionID, true)
 	if err != nil {
 		return err
 	}

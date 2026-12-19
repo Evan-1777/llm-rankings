@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { RankingModel } from "../api/types";
-import { formatScore } from "../domain/ranking";
+import { filterModelsByQuery, formatScore } from "../domain/ranking";
 import { rankLabel } from "../lib/format";
 import { formatDisplayScore, type BoardDisplays, type ScoreDisplayMode } from "../lib/scoreEmphasis";
 import { Dialog, DialogHeader } from "./Dialog";
@@ -34,14 +34,7 @@ export function AxisExportModelDialog({
     if (open) setSearch("");
   }, [open]);
 
-  const filtered = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    if (!needle) return models;
-    return models.filter((model) => {
-      const hay = `${model.name} ${model.vendor} ${model.slug}`.toLowerCase();
-      return hay.includes(needle);
-    });
-  }, [models, search]);
+  const filtered = useMemo(() => filterModelsByQuery(models, search), [models, search]);
 
   const hasPreselected = preselectedSlug != null && filtered.some((model) => model.slug === preselectedSlug);
 
@@ -57,7 +50,7 @@ export function AxisExportModelDialog({
         <div className={styles.searchBar}>
           <input
             type="search"
-            className={styles.searchInput}
+            className={ui.searchInput}
             placeholder="按模型名称或厂商筛选…"
             aria-label="筛选导出模型"
             value={search}

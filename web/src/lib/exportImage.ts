@@ -19,28 +19,18 @@ import {
   type ScoreTone,
 } from "./scoreEmphasis.ts";
 
-/** Rendered at twice the layout size so the PNG stays sharp on retina screens. */
-export const EXPORT_DENSITY = 2;
+import {
+  createExportCanvas,
+  downloadCanvasAsPng,
+  EXPORT_DENSITY,
+  EXPORT_TOKENS,
+  formatExportDate,
+  toneFill,
+} from "./exportCanvas.ts";
+
+export { EXPORT_DENSITY, EXPORT_TOKENS, toneFill, downloadCanvasAsPng };
 
 const PAD = 24;
-
-/** Design tokens copied from global.css so the image matches the board. */
-export const EXPORT_TOKENS = {
-  paper: "#f2efe6",
-  surface: "#f8f5ed",
-  ink: "#14130f",
-  ink2: "#3f3b33",
-  ink3: "#6b665a",
-  rule: "#d3ccbc",
-  signal: "#b92a20",
-  signalSoft: "#f4e3df",
-  scoreLow: "#e89a8b",
-  scoreLowRule: "#8f1c14",
-  scoreHigh: "#9fcbd2",
-  scoreHighRule: "#174f5b",
-  sans: '"Helvetica Neue", Helvetica, Arial, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',
-  mono: '"SFMono-Regular", "Cascadia Mono", "Roboto Mono", "Liberation Mono", Menlo, monospace',
-};
 
 /** The board's value chip: 13px mono in a 1.5 line box, 5px vertical and 9px horizontal padding, 58px minimum width. */
 const VALUE_BOX = {
@@ -58,7 +48,7 @@ export interface ExportDisplay extends ScoreDisplayMode {
   emphasis: boolean;
 }
 
-export interface ExportColumn {
+interface ExportColumn {
   key: string;
   label: string;
   /** Left edge in CSS pixels. */
@@ -69,7 +59,7 @@ export interface ExportColumn {
   dimension?: RankingDimension;
 }
 
-export interface ExportLayout {
+interface ExportLayout {
   width: number;
   columns: ExportColumn[];
   rowHeight: number;
@@ -114,23 +104,6 @@ export function planExportLayout(dimensions: RankingDimension[], preferredWidth 
     x += column.width;
   }
   return { width: Math.max(preferredWidth, x + PAD), columns, rowHeight: 44, headerHeight: 112 };
-}
-
-function channels(hex: string): number[] {
-  return [1, 3, 5].map((index) => Number.parseInt(hex.slice(index, index + 2), 16));
-}
-
-/**
- * Tone fill of one value cell: the board blends the colour token into the paper
- * at an integer strength (`color-mix` with a rounded percentage), so the image
- * fills the already blended colour instead.
- */
-export function toneFill(direction: "low" | "high", strength: number): string {
-  const alpha = Math.round(strength * 100) / 100;
-  const tone = channels(direction === "low" ? EXPORT_TOKENS.scoreLow : EXPORT_TOKENS.scoreHigh);
-  const paper = channels(EXPORT_TOKENS.paper);
-  const mixed = tone.map((channel, index) => Math.round(paper[index] + (channel - paper[index]) * alpha));
-  return `rgb(${mixed[0]}, ${mixed[1]}, ${mixed[2]})`;
 }
 
 /**
@@ -287,26 +260,12 @@ export function renderExportCanvas(
   );
 }
 
-/** Triggers a browser PNG download for any rendered canvas. */
-export async function downloadCanvasAsPng(canvas: HTMLCanvasElement, filename: string): Promise<void> {
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-  if (!blob) throw new Error("图片生成失败");
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
-}
-
 /** Renders the board and hands the PNG to the browser as a download. */
 export async function downloadRankingsImage(rankings: Rankings, display: ExportDisplay, now = new Date()): Promise<void> {
-  const canvas = document.createElement("canvas");
+  const canvas = createExportCanvas();
   renderExportCanvas(canvas, rankings, display, now);
   await downloadCanvasAsPng(
     canvas,
-    `llm-rank-${rankings.edition?.slug ?? "board"}-${now.toISOString().slice(0, 10)}.png`,
+    `llm-rank-${rankings.edition?.slug ?? "board"}-${formatExportDate(now)}.png`,
   );
 }

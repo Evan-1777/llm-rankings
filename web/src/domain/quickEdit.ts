@@ -1,5 +1,5 @@
 import type { RankingDimension, RankingModel } from "../api/types";
-import { formatDimension } from "./ranking.ts";
+import { compareText, formatDimension } from "./ranking.ts";
 import { parseScoreInput, SKIP_KEYWORD } from "./scoreInput.ts";
 
 export type QuickEditDraft = Record<string, Record<string, string>>;
@@ -28,26 +28,22 @@ export interface QuickEditChange {
   skip: boolean;
 }
 
-export interface QuickEditError {
+interface QuickEditError {
   slug: string;
   dimensionId: number;
   message: string;
 }
 
-export interface QuickEditPlan {
+interface QuickEditPlan {
   changes: QuickEditChange[];
   errors: QuickEditError[];
   /** Cells that would need saving, including invalid ones. */
   pendingCount: number;
 }
 
-export interface QuickEditState {
+interface QuickEditState {
   draft: QuickEditDraft;
   baseline: QuickEditBaseline;
-}
-
-function compareText(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /** Seeds the draft with one-decimal text (or the skip keyword) and keeps the server values as the baseline. */

@@ -2,8 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 )
 
 // Skip records that a dimension does not apply to a model. The composite score
@@ -31,16 +29,34 @@ func (s *Store) SetSkip(ctx context.Context, modelSlug string, dimensionID int64
 // DeleteSkip clears a model's skip. A missing skip is not an error so retried
 // saves can converge.
 func (s *Store) DeleteSkip(ctx context.Context, modelSlug string, dimensionID int64) error {
-	var modelID int64
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM models WHERE slug = ? COLLATE NOCASE AND archived_at IS NULL`, modelSlug).Scan(&modelID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
+	modelID, err := s.activeModelID(ctx, modelSlug)
 	if err != nil {
 		return err
 	}
 	_, err = s.db.ExecContext(ctx, `DELETE FROM score_skips WHERE model_id = ? AND dimension_id = ?`, modelID, dimensionID)
 	return err
+}
+
+// AllSkips returns every skip grouped by edition ID, for bulk export.
+func (s *Store) AllSkips(ctx context.Context) (map[int64][]Skip, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT d.edition_id, sk.model_id, sk.dimension_id
+		FROM score_skips sk
+		JOIN dimensions d ON d.id = sk.dimension_id
+		ORDER BY d.edition_id, sk.model_id, sk.dimension_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]Skip{}
+	for rows.Next() {
+		var editionID int64
+		var skip Skip
+		if err := rows.Scan(&editionID, &skip.ModelID, &skip.DimensionID); err != nil {
+			return nil, err
+		}
+		out[editionID] = append(out[editionID], skip)
+	}
+	return out, rows.Err()
 }
 
 // SkipsForEdition returns every skip recorded on dimensions belonging to editionID.

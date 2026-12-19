@@ -139,53 +139,135 @@ type Result struct {
 // under any unrated policy. Hidden models are scored the same way, sorted after
 // every visible model and never receive a rank.
 func Compute(in Input) Result {
-	weights := make(map[int64]int, len(in.Dimensions))
-	known := make(map[int64]bool, len(in.Dimensions))
-	totalWeight := 0
-	for _, d := range in.Dimensions {
-		known[d.ID] = true
-		if d.Weight > 0 {
-			weights[d.ID] = d.Weight
-			totalWeight += d.Weight
-		}
-	}
-
+	numDims := len(in.Dimensions)
+	numModels := len(in.Models)
 	skipPolicy := normalizePolicy(in.SkipPolicy, DefaultSkipPolicy())
 	unratedPolicy := normalizePolicy(in.UnratedPolicy, DefaultUnratedPolicy())
-	baselines := EffectiveBaselines(in.Dimensions, in.Models, in.Scores)
-	skips := skipIndex(in.Skips)
-	skipMedians := imputedValues(in.Dimensions, in.Models, in.Scores, skips, baselines, skipPolicy)
-	unratedValues := imputedValues(in.Dimensions, in.Models, in.Scores, skips, baselines, unratedPolicy)
-
-	scoresByModel := make(map[int64]map[int64]float64, len(in.Models))
-	for _, sc := range in.Scores {
-		if !known[sc.DimensionID] || !validScore(sc.Value) {
-			continue
-		}
-		if scoresByModel[sc.ModelID] == nil {
-			scoresByModel[sc.ModelID] = make(map[int64]float64)
-		}
-		scoresByModel[sc.ModelID][sc.DimensionID] = sc.Value
-	}
+	needImpute := skipPolicy.Mode != ImputeExclude || unratedPolicy.Mode != ImputeExclude
 
 	// Accumulate in stable id order so the display order never changes the
 	// floating-point result.
-	ordered := make([]Dimension, len(in.Dimensions))
+	ordered := make([]Dimension, numDims)
 	copy(ordered, in.Dimensions)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].ID < ordered[j].ID })
 
-	visible := make([]Row, 0, len(in.Models))
-	hidden := make([]Row, 0, len(in.Models))
-	for _, m := range in.Models {
+	dimIdx := make(map[int64]int, numDims)
+	weights := make([]int, numDims)
+	totalWeight := 0
+	for i, d := range ordered {
+		dimIdx[d.ID] = i
+		if d.Weight > 0 {
+			weights[i] = d.Weight
+			totalWeight += d.Weight
+		}
+	}
+	modelIdx := make(map[int64]int, numModels)
+	for i, m := range in.Models {
+		modelIdx[m.ID] = i
+	}
+
+	// ponytail: flat M×D slices avoid nested map allocations; fall back to sparse
+	// maps only if a dataset ever exceeds 1M cells.
+	useMatrix := int64(numModels)*int64(numDims) <= 1_000_000
+	var (
+		skipMat     []bool
+		scoreMat    []float64
+		hasScoreMat []bool
+		sparseSkips map[int64]map[int64]bool
+		sparseScore map[int64]map[int64]float64
+	)
+	if useMatrix {
+		size := numModels * numDims
+		skipMat = make([]bool, size)
+		scoreMat = make([]float64, size)
+		hasScoreMat = make([]bool, size)
+		for _, skip := range in.Skips {
+			mi, okM := modelIdx[skip.ModelID]
+			di, okD := dimIdx[skip.DimensionID]
+			if okM && okD {
+				skipMat[mi*numDims+di] = true
+			}
+		}
+	} else {
+		sparseSkips = skipIndex(in.Skips)
+		sparseScore = make(map[int64]map[int64]float64, numModels)
+	}
+
+	highest := make([]float64, numDims)
+	scored := make([]bool, numDims)
+	var buckets [][]float64
+	if needImpute {
+		buckets = make([][]float64, numDims)
+	}
+
+	for _, sc := range in.Scores {
+		di, okD := dimIdx[sc.DimensionID]
+		if !okD || !validScore(sc.Value) {
+			continue
+		}
+		mi, okM := modelIdx[sc.ModelID]
+		if !okM {
+			continue
+		}
+		var isSkipped bool
+		if useMatrix {
+			cell := mi*numDims + di
+			scoreMat[cell] = sc.Value
+			hasScoreMat[cell] = true
+			isSkipped = skipMat[cell]
+		} else {
+			if sparseScore[sc.ModelID] == nil {
+				sparseScore[sc.ModelID] = make(map[int64]float64)
+			}
+			sparseScore[sc.ModelID][sc.DimensionID] = sc.Value
+			isSkipped = sparseSkips[sc.ModelID][sc.DimensionID]
+		}
+		if !scored[di] || sc.Value > highest[di] {
+			highest[di] = sc.Value
+			scored[di] = true
+		}
+		if needImpute && !isSkipped {
+			buckets[di] = append(buckets[di], sc.Value)
+		}
+	}
+
+	baselines := make(map[int64]float64, numDims)
+	baselineArr := make([]float64, numDims)
+	for di, d := range ordered {
+		if d.BaselineMax != nil && validBaseline(*d.BaselineMax) {
+			baselines[d.ID] = *d.BaselineMax
+			baselineArr[di] = *d.BaselineMax
+		} else if scored[di] {
+			baselines[d.ID] = highest[di]
+			baselineArr[di] = highest[di]
+		}
+	}
+
+	skipMedians, skipArr, hasSkipArr := imputedValuesFromBuckets(ordered, buckets, baselineArr, skipPolicy)
+	unratedValues, unratedArr, hasUnratedArr := imputedValuesFromBuckets(ordered, buckets, baselineArr, unratedPolicy)
+
+	visible := make([]Row, 0, numModels)
+	hidden := make([]Row, 0, numModels)
+	for mi, m := range in.Models {
 		row := Row{Model: m, DimensionScores: map[int64]float64{}}
 		participating := false
-		for _, dimension := range ordered {
-			value, scored := scoresByModel[m.ID][dimension.ID]
-			skipped := skips[m.ID][dimension.ID]
-			if scored {
+		base := mi * numDims
+		for di, dimension := range ordered {
+			var value float64
+			var hasVal, skipped bool
+			if useMatrix {
+				cell := base + di
+				hasVal = hasScoreMat[cell]
+				value = scoreMat[cell]
+				skipped = skipMat[cell]
+			} else {
+				value, hasVal = sparseScore[m.ID][dimension.ID]
+				skipped = sparseSkips[m.ID][dimension.ID]
+			}
+			if hasVal {
 				row.DimensionScores[dimension.ID] = value
 			}
-			if _, weighted := weights[dimension.ID]; weighted && (scored || skipped) {
+			if weights[di] > 0 && (hasVal || skipped) {
 				participating = true
 			}
 		}
@@ -193,27 +275,41 @@ func Compute(in Input) Result {
 		scoredWeight := 0
 		weightedSum := 0.0
 		if totalWeight > 0 && participating {
-			for _, dimension := range ordered {
-				weight, weighted := weights[dimension.ID]
-				if !weighted {
+			for di := range ordered {
+				weight := weights[di]
+				if weight == 0 {
 					continue
 				}
-				value, scored := scoresByModel[m.ID][dimension.ID]
-				skipped := skips[m.ID][dimension.ID]
+				var value float64
+				var hasVal, skipped bool
+				if useMatrix {
+					cell := base + di
+					hasVal = hasScoreMat[cell]
+					value = scoreMat[cell]
+					skipped = skipMat[cell]
+				} else {
+					dimID := ordered[di].ID
+					value, hasVal = sparseScore[m.ID][dimID]
+					skipped = sparseSkips[m.ID][dimID]
+				}
 
 				var converted float64
 				var include bool
 				switch {
 				case skipped:
-					converted, include = skipMedians[dimension.ID]
-				case scored:
+					if hasSkipArr {
+						converted, include = skipArr[di], true
+					}
+				case hasVal:
 					include = true
-					if baselines[dimension.ID] > 0 {
-						converted = value / baselines[dimension.ID] * 100
+					if baselineArr[di] > 0 {
+						converted = value / baselineArr[di] * 100
 					}
 					row.ScoredCount++
 				default:
-					converted, include = unratedValues[dimension.ID]
+					if hasUnratedArr {
+						converted, include = unratedArr[di], true
+					}
 				}
 				if !include {
 					continue
@@ -256,40 +352,27 @@ func Compute(in Input) Result {
 	}
 }
 
-// imputedValues resolves per-dimension imputed values using monotonic four-anchor
-// percentile interpolation (ImputeMedianPct) or arithmetic mean multiplied by
-// policy.Percent / 100 (ImputeMeanPct) over valid unskipped ratings.
-// Returns an empty map when policy.Mode is ImputeExclude.
-func imputedValues(dimensions []Dimension, models []Model, scores []Score, skips map[int64]map[int64]bool, baselines map[int64]float64, policy ImputationPolicy) map[int64]float64 {
+// imputedValuesFromBuckets resolves per-dimension imputed values from pre-bucketed
+// valid unskipped ratings using four-anchor percentile interpolation (ImputeMedianPct)
+// or arithmetic mean multiplied by policy.Percent / 100 (ImputeMeanPct).
+func imputedValuesFromBuckets(ordered []Dimension, buckets [][]float64, baselines []float64, policy ImputationPolicy) (map[int64]float64, []float64, bool) {
 	if policy.Mode == ImputeExclude {
-		return map[int64]float64{}
+		return map[int64]float64{}, nil, false
 	}
-	inSnapshot := make(map[int64]bool, len(models))
-	for _, m := range models {
-		inSnapshot[m.ID] = true
-	}
-	ratings := make(map[int64][]float64, len(dimensions))
-	for _, sc := range scores {
-		if !inSnapshot[sc.ModelID] || skips[sc.ModelID][sc.DimensionID] || !validScore(sc.Value) {
-			continue
-		}
-		ratings[sc.DimensionID] = append(ratings[sc.DimensionID], sc.Value)
-	}
-
-	out := make(map[int64]float64, len(dimensions))
-	for _, d := range dimensions {
-		vals := ratings[d.ID]
+	numDims := len(ordered)
+	out := make(map[int64]float64, numDims)
+	arr := make([]float64, numDims)
+	for di, d := range ordered {
+		vals := buckets[di]
 		if len(vals) == 0 {
 			out[d.ID] = 0
 			continue
 		}
-		converted := make([]float64, 0, len(vals))
-		baseline := baselines[d.ID]
-		for _, value := range vals {
-			if baseline > 0 {
-				converted = append(converted, value/baseline*100)
-			} else {
-				converted = append(converted, 0)
+		converted := make([]float64, len(vals))
+		baseline := baselines[di]
+		if baseline > 0 {
+			for i, value := range vals {
+				converted[i] = value / baseline * 100
 			}
 		}
 		var imputed float64
@@ -308,8 +391,9 @@ func imputedValues(dimensions []Dimension, models []Model, scores []Score, skips
 			imputed = 0
 		}
 		out[d.ID] = imputed
+		arr[di] = imputed
 	}
-	return out
+	return out, arr, true
 }
 
 // percentileValue interpolates monotonically across four percentile anchors on

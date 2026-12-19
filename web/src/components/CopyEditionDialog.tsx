@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, ApiError, errorMessage } from "../api/client";
+import { api } from "../api/client";
 import type { EditionSummary } from "../api/types";
 import { formatEditionPolicySummary } from "../domain/ranking";
+import { useDialogForm } from "../hooks/useDialogForm";
 import { slugFromName } from "../lib/format";
 import { Button } from "./Button";
 import { Dialog, DialogHeader } from "./Dialog";
@@ -25,9 +26,7 @@ export function CopyEditionDialog({ open, source, onClose, onSaved }: CopyEditio
   const [copyModels, setCopyModels] = useState(true);
   const [copyNotes, setCopyNotes] = useState(true);
   const [copyScores, setCopyScores] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [saveError, setSaveError] = useState("");
-  const [saving, setSaving] = useState(false);
+  const { errors, formError: saveError, busy: saving, reset, runSubmit } = useDialogForm();
   const toast = useToast();
 
   useEffect(() => {
@@ -40,9 +39,8 @@ export function CopyEditionDialog({ open, source, onClose, onSaved }: CopyEditio
     setCopyModels(true);
     setCopyNotes(true);
     setCopyScores(false);
-    setErrors({});
-    setSaveError("");
-  }, [open, source]);
+    reset();
+  }, [open, source, reset]);
 
   if (!source) return null;
 
@@ -65,12 +63,7 @@ export function CopyEditionDialog({ open, source, onClose, onSaved }: CopyEditio
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const nextErrors = validate();
-    setErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0) return;
-    setSaving(true);
-    setSaveError("");
-    try {
+    await runSubmit(validate, async () => {
       const copied = await api.copyEdition(source.slug, {
         name: name.trim(),
         slug: slug.trim().toLowerCase(),
@@ -82,12 +75,7 @@ export function CopyEditionDialog({ open, source, onClose, onSaved }: CopyEditio
       toast("已复制生成新草稿期次");
       onSaved(copied.slug);
       onClose();
-    } catch (caught) {
-      if (caught instanceof ApiError && caught.fields) setErrors(caught.fields);
-      setSaveError(errorMessage(caught));
-    } finally {
-      setSaving(false);
-    }
+    });
   };
 
   return (

@@ -17,15 +17,6 @@
   flex-wrap: wrap;
 }
 
-.draftBadge {
-  padding: 2px 6px;
-  border: 1px solid var(--signal);
-  color: var(--signal);
-  background: var(--signal-soft);
-  font-family: var(--font-mono);
-  font-size: 10px;
-}
-
 .billActions {
   display: flex;
   align-items: center;

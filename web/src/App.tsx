@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import {
   createBrowserRouter,
   isRouteErrorResponse,
@@ -16,17 +16,22 @@ import { ToastProvider } from "./components/Toast";
 import { ConfirmProvider } from "./components/Confirm";
 import { useDocumentTitle } from "./lib/useDocumentTitle";
 import { DisplayPreferencesProvider, useDisplayPreferences } from "./preferences/DisplayPreferences";
-import { Compare } from "./pages/Compare";
-import { DimensionAxis } from "./pages/DimensionAxis";
-import { Login } from "./pages/Login";
-import { Maintenance } from "./pages/Maintenance";
-import { ModelDetail } from "./pages/ModelDetail";
 import { Rankings } from "./pages/Rankings";
-import { Settings } from "./pages/Settings";
-import { Workbench } from "./pages/Workbench";
 import { RequireAdmin } from "./session/RequireAdmin";
 import { SessionProvider, useSession } from "./session/SessionProvider";
 import styles from "./App.module.css";
+
+const Compare = lazy(() => import("./pages/Compare").then((m) => ({ default: m.Compare })));
+const DimensionAxis = lazy(() => import("./pages/DimensionAxis").then((m) => ({ default: m.DimensionAxis })));
+const Login = lazy(() => import("./pages/Login").then((m) => ({ default: m.Login })));
+const Maintenance = lazy(() => import("./pages/Maintenance").then((m) => ({ default: m.Maintenance })));
+const ModelDetail = lazy(() => import("./pages/ModelDetail").then((m) => ({ default: m.ModelDetail })));
+const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
+const Workbench = lazy(() => import("./pages/Workbench").then((m) => ({ default: m.Workbench })));
+
+function LazyPage({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<BootLoading />}>{children}</Suspense>;
+}
 
 function ScrollToTop() {
   const location = useLocation();
@@ -53,7 +58,13 @@ function RootLayout() {
   if (!isLogin && displayLoading) return <BootLoading />;
   if (maintenanceMode && !isLogin) {
     if (sessionLoading) return <BootLoading />;
-    if (!authenticated) return <Maintenance />;
+    if (!authenticated) {
+      return (
+        <LazyPage>
+          <Maintenance />
+        </LazyPage>
+      );
+    }
   }
 
   return (
@@ -112,14 +123,14 @@ const router = createBrowserRouter([
     ),
     children: [
       { path: "/", element: <Rankings /> },
-      { path: "/models/:slug", element: <ModelDetail /> },
-      { path: "/compare", element: <Compare /> },
-      { path: "/login", element: <Login /> },
+      { path: "/models/:slug", element: <LazyPage><ModelDetail /></LazyPage> },
+      { path: "/compare", element: <LazyPage><Compare /></LazyPage> },
+      { path: "/login", element: <LazyPage><Login /></LazyPage> },
       {
         path: "/workbench",
         element: (
           <RequireAdmin>
-            <Workbench />
+            <LazyPage><Workbench /></LazyPage>
           </RequireAdmin>
         ),
       },
@@ -127,7 +138,7 @@ const router = createBrowserRouter([
         path: "/workbench/dimensions/:dimensionId",
         element: (
           <RequireAdmin>
-            <DimensionAxis />
+            <LazyPage><DimensionAxis /></LazyPage>
           </RequireAdmin>
         ),
       },
@@ -135,7 +146,7 @@ const router = createBrowserRouter([
         path: "/settings",
         element: (
           <RequireAdmin>
-            <Settings />
+            <LazyPage><Settings /></LazyPage>
           </RequireAdmin>
         ),
       },

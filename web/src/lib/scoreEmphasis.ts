@@ -65,7 +65,7 @@ export function dimensionScoreRanges(rows: readonly ScoreRow[], dimensionIds: re
 }
 
 /** Display range and maximum of one board column; the tone and both percentage modes read both. */
-export interface ColumnDisplay {
+interface ColumnDisplay {
   range: ScoreRange | null;
   max: number;
 }

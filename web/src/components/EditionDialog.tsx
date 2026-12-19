@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, ApiError, errorMessage } from "../api/client";
+import { api } from "../api/client";
 import type { Edition, ImputationMode } from "../api/types";
+import { useDialogForm } from "../hooks/useDialogForm";
 import { defaultEditionImputation, editionImputation, formatPolicyPercent } from "../domain/ranking";
 import { slugFromName } from "../lib/format";
 import { Button } from "./Button";
@@ -59,9 +60,7 @@ export function EditionDialog({ open, edition = null, onClose, onSaved }: Editio
   const [slugTouched, setSlugTouched] = useState(false);
   const [skipPercentTouched, setSkipPercentTouched] = useState(false);
   const [unratedPercentTouched, setUnratedPercentTouched] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [saveError, setSaveError] = useState("");
-  const [saving, setSaving] = useState(false);
+  const { errors, formError: saveError, busy: saving, reset, clearFieldError, runSubmit } = useDialogForm();
   const toast = useToast();
 
   useEffect(() => {
@@ -77,9 +76,8 @@ export function EditionDialog({ open, edition = null, onClose, onSaved }: Editio
     setSlugTouched(Boolean(edition));
     setSkipPercentTouched(false);
     setUnratedPercentTouched(false);
-    setErrors({});
-    setSaveError("");
-  }, [open, edition]);
+    reset();
+  }, [open, edition, reset]);
 
   const validate = () => {
     const next: Record<string, string> = {};
@@ -121,25 +119,14 @@ export function EditionDialog({ open, edition = null, onClose, onSaved }: Editio
     if (!touched && nextMode !== "exclude") {
       setRaw(nextMode === "mean_pct" ? "100" : side === "skip" ? "60" : "50");
     }
-    if (errors[fieldKey]) {
-      setErrors((prev) => {
-        const next = { ...prev };
-        delete next[fieldKey];
-        return next;
-      });
-    }
+    if (errors[fieldKey]) clearFieldError(fieldKey);
   };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const nextErrors = validate();
-    setErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0) return;
-    setSaving(true);
-    setSaveError("");
-    const skipPctVal = skipPolicy === "exclude" ? 0 : Number(skipPercent.trim());
-    const unratedPctVal = unratedPolicy === "exclude" ? 0 : Number(unratedPercent.trim());
-    try {
+    await runSubmit(validate, async () => {
+      const skipPctVal = skipPolicy === "exclude" ? 0 : Number(skipPercent.trim());
+      const unratedPctVal = unratedPolicy === "exclude" ? 0 : Number(unratedPercent.trim());
       if (edition) {
         const updated = await api.updateEdition(edition.slug, {
           name: name.trim(),
@@ -165,12 +152,7 @@ export function EditionDialog({ open, edition = null, onClose, onSaved }: Editio
         onSaved(created.slug);
       }
       onClose();
-    } catch (caught) {
-      if (caught instanceof ApiError && caught.fields) setErrors(caught.fields);
-      setSaveError(errorMessage(caught));
-    } finally {
-      setSaving(false);
-    }
+    });
   };
 
   return (

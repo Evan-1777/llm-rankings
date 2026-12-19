@@ -1,4 +1,4 @@
-export interface ParsedScore {
+interface ParsedScore {
   value: number | null;
   /** True when the cell holds the skip keyword instead of a rating. */
   skip: boolean;

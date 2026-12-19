@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, ApiError, errorMessage } from "../api/client";
+import { api } from "../api/client";
 import type { Dimension } from "../api/types";
+import { useDialogForm } from "../hooks/useDialogForm";
 import { Button } from "./Button";
 import { Dialog, DialogHeader } from "./Dialog";
 import { TextAreaField, TextField } from "./Field";
@@ -26,9 +27,7 @@ export function DimensionDialog({ open, editionSlug, dimension = null, groups, o
   const [group, setGroup] = useState("");
   const [excluded, setExcluded] = useState(false);
   const [textMode, setTextMode] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [saveError, setSaveError] = useState("");
-  const [saving, setSaving] = useState(false);
+  const { errors, formError: saveError, busy: saving, reset, runSubmit } = useDialogForm();
   const toast = useToast();
 
   useEffect(() => {
@@ -40,9 +39,8 @@ export function DimensionDialog({ open, editionSlug, dimension = null, groups, o
     setGroup(dimension?.groupName ?? "");
     setExcluded(dimension ? dimension.weight === 0 : false);
     setTextMode(dimension?.textMode ?? false);
-    setErrors({});
-    setSaveError("");
-  }, [open, dimension]);
+    reset();
+  }, [open, dimension, reset]);
 
   const validate = () => {
     const next: Record<string, string> = {};
@@ -62,20 +60,15 @@ export function DimensionDialog({ open, editionSlug, dimension = null, groups, o
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const nextErrors = validate();
-    setErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0) return;
-    setSaving(true);
-    setSaveError("");
-    const input = {
-      name: name.trim(),
-      description,
-      weight: excluded ? 0 : Number(weight),
-      textMode: excluded && textMode,
-      baselineMax: textMode || baseline.trim() === "" ? null : Number(baseline),
-      groupName: group.trim() === "" ? null : group.trim(),
-    };
-    try {
+    await runSubmit(validate, async () => {
+      const input = {
+        name: name.trim(),
+        description,
+        weight: excluded ? 0 : Number(weight),
+        textMode: excluded && textMode,
+        baselineMax: textMode || baseline.trim() === "" ? null : Number(baseline),
+        groupName: group.trim() === "" ? null : group.trim(),
+      };
       if (dimension) {
         await api.updateDimension(dimension.id, input);
         toast("维度已更新");
@@ -85,12 +78,7 @@ export function DimensionDialog({ open, editionSlug, dimension = null, groups, o
       }
       onSaved();
       onClose();
-    } catch (error) {
-      if (error instanceof ApiError && error.fields) setErrors(error.fields);
-      setSaveError(errorMessage(error));
-    } finally {
-      setSaving(false);
-    }
+    });
   };
 
   // Grouping is a numeric, weight-carrying concept: text and excluded

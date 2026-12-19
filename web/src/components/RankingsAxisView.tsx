@@ -1,27 +1,26 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import type { RankingDimension, RankingModel } from "../api/types";
 import {
-  computeAutoDomain,
   computeChipCalloutBox,
-  computeDenseClusterRange,
   layoutHorizontalAxis,
   measureAxisChipWidth,
   pickAxisTicks,
   pixelXToScore,
   scoreToPixelX,
   splitAxisChipName,
-  type AxisDomain,
 } from "../domain/axisLayout";
 import { buildRankingsAxes, type RankingsAxisSpec } from "../domain/rankingsAxis";
 import { formatDimension, formatScore } from "../domain/ranking";
 import { rankLabel } from "../lib/format";
 import { formatDisplayScore, type BoardDisplays, type ScoreDisplayMode } from "../lib/scoreEmphasis";
+import axisStyles from "./AxisPlot.module.css";
 import type { DetailTarget } from "./DetailDrawer";
 import { Icon } from "./Icons";
 import styles from "./RankingsAxisView.module.css";
+import { clampAxisDomain, formatAxisTick as formatTick, useAxisViewport } from "./useAxisViewport";
 
-export interface RankingsAxisViewProps {
+interface RankingsAxisViewProps {
   dimensions: RankingDimension[];
   models: RankingModel[];
   totalWeight: number;
@@ -49,26 +48,6 @@ const LANE_HEIGHT = 34;
 const TAG_HEIGHT = 28;
 const STEM_BASE_GAP = 14;
 const RULER_HEIGHT = 32;
-
-interface BrushState {
-  startX: number;
-  endX: number;
-  active: boolean;
-}
-
-function clampDomain(min: number, max: number, maxCap?: number): AxisDomain {
-  const safeMin = Math.max(0, Math.round(min * 100) / 100);
-  let safeMax = Math.max(safeMin + 0.5, Math.round(max * 100) / 100);
-  if (maxCap != null && Number.isFinite(maxCap) && safeMax > maxCap) {
-    safeMax = maxCap;
-  }
-  return { min: Math.min(safeMin, Math.max(0, safeMax - 0.5)), max: safeMax };
-}
-
-function formatTick(value: number, step: number, isPercentage: boolean): string {
-  const text = step < 1 ? value.toFixed(1) : String(Math.round(value * 10) / 10);
-  return isPercentage ? `${text}%` : text;
-}
 
 function formatRangeNum(value: number, isPercentage: boolean): string {
   const text = value.toFixed(1);
@@ -100,19 +79,7 @@ function RankingsAxisCard({
   onSelectSubDimension,
   onOpenDetail,
 }: AxisCardProps) {
-  const stageRef = useRef<HTMLDivElement>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const brushRef = useRef<BrushState | null>(null);
-  const [plotWidth, setPlotWidth] = useState(960);
-  const [scrollViewport, setScrollViewport] = useState({ left: 0, width: 960 });
   const [focusedSlug, setFocusedSlug] = useState<string | null>(null);
-  const [customDomain, setCustomDomain] = useState<AxisDomain | null>(null);
-  const [brush, setBrush] = useState<BrushState | null>(null);
-
-  // Reset per-card zoom when switching percentage scales or group sub-dimension metrics.
-  useEffect(() => {
-    setCustomDomain(null);
-  }, [axis.isPercentage, displayMode.maxShare, axis.activeSubDimensionId]);
 
   const coordsList = useMemo(
     () =>
@@ -122,83 +89,36 @@ function RankingsAxisCard({
     [axis.coordsBySlug, axis.order],
   );
 
-  const autoDomain = useMemo(
-    () => computeAutoDomain(coordsList, axis.effectiveBaselineMax, axis.maxCap),
-    [axis.effectiveBaselineMax, axis.maxCap, coordsList],
-  );
-  const denseCluster = useMemo(() => computeDenseClusterRange(coordsList), [coordsList]);
+  const {
+    stageRef,
+    scrollRef,
+    plotWidth,
+    scrollViewport,
+    customDomain,
+    setCustomDomain,
+    denseCluster,
+    viewDomain,
+    fullSpan,
+    viewSpan,
+    zoomRatio,
+    brush,
+    startBrush,
+    zoomBy,
+    handleScroll,
+  } = useAxisViewport({
+    initialWidth: 960,
+    scoresList: coordsList,
+    effectiveBaselineMax: axis.effectiveBaselineMax,
+    maxCap: axis.maxCap,
+    padX: PAD_X,
+    minBrushSpan: 0.35,
+    clampPrecision: 100,
+  });
 
-  const viewDomain = customDomain ?? autoDomain;
-  const fullSpan = Math.max(0.5, autoDomain.max - autoDomain.min);
-  const viewSpan = Math.max(0.5, viewDomain.max - viewDomain.min);
-  const zoomRatio = Math.max(0.1, fullSpan / viewSpan);
-
-  useLayoutEffect(() => {
-    const stage = stageRef.current;
-    const scroller = scrollRef.current;
-    if (!stage) return;
-    const measure = () => {
-      const next = Math.max(720, Math.round(stage.clientWidth));
-      setPlotWidth((curr) => (Math.abs(curr - next) <= 1 ? curr : next));
-      if (scroller) {
-        const left = Math.round(scroller.scrollLeft);
-        const width = Math.round(scroller.clientWidth);
-        setScrollViewport((curr) =>
-          Math.abs(curr.left - left) <= 1 && Math.abs(curr.width - width) <= 1 ? curr : { left, width },
-        );
-      }
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(stage);
-    if (scroller) observer.observe(scroller);
-    return () => observer.disconnect();
-  }, []);
-
+  // Reset per-card zoom when switching percentage scales or group sub-dimension metrics.
   useEffect(() => {
-    if (!brush) return;
-    const onMove = (event: PointerEvent) => {
-      const curr = brushRef.current;
-      if (!curr || !stageRef.current) return;
-      const rect = stageRef.current.getBoundingClientRect();
-      const localX = Math.max(PAD_X, Math.min(rect.width - PAD_X, event.clientX - rect.left));
-      const active = curr.active || Math.abs(localX - curr.startX) >= 6;
-      const next = { ...curr, endX: localX, active };
-      brushRef.current = next;
-      setBrush(next);
-    };
-    const onUp = () => {
-      const curr = brushRef.current;
-      brushRef.current = null;
-      setBrush(null);
-      if (!curr || !curr.active) return;
-      const leftX = Math.min(curr.startX, curr.endX);
-      const rightX = Math.max(curr.startX, curr.endX);
-      const sMin = pixelXToScore(leftX, viewDomain.min, viewDomain.max, plotWidth, PAD_X);
-      const sMax = pixelXToScore(rightX, viewDomain.min, viewDomain.max, plotWidth, PAD_X);
-      if (sMax - sMin >= 0.35) {
-        setCustomDomain(clampDomain(sMin, sMax, axis.maxCap));
-      }
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-    };
-  }, [axis.maxCap, brush != null, plotWidth, viewDomain.max, viewDomain.min]);
-
-  const zoomBy = (factor: number) => {
-    const center = (viewDomain.min + viewDomain.max) / 2;
-    const maxAllowedSpan = axis.maxCap != null ? axis.maxCap : Math.max(fullSpan * 1.4, 10);
-    const nextSpan = Math.max(0.5, Math.min(maxAllowedSpan, viewSpan * factor));
-    const nextMin = Math.max(0, center - nextSpan / 2);
-    const nextMax = nextMin + nextSpan;
-    setCustomDomain(clampDomain(nextMin, nextMax, axis.maxCap));
-  };
+    setCustomDomain(null);
+  }, [axis.isPercentage, displayMode.maxShare, axis.activeSubDimensionId, setCustomDomain]);
 
   const { widthsBySlug, truncatedBySlug } = useMemo(() => {
     const widths: Record<string, number> = {};
@@ -354,7 +274,7 @@ function RankingsAxisCard({
                 className={`${styles.toolBtn} ${focusMatchesCluster ? styles.toolBtnActive : ""}`}
                 aria-label={`聚焦 ${axis.title} 密集区`}
                 title="聚焦密集区"
-                onClick={() => setCustomDomain(clampDomain(denseCluster.min, denseCluster.max, axis.maxCap))}
+                onClick={() => setCustomDomain(clampAxisDomain(denseCluster.min, denseCluster.max, axis.maxCap, 100))}
               >
                 <Icon name="focusCluster" size={14} />
               </button>
@@ -395,18 +315,12 @@ function RankingsAxisCard({
 
       <div
         ref={scrollRef}
-        className={styles.canvasScroll}
-        onScroll={(event) => {
-          const el = event.currentTarget;
-          setScrollViewport({
-            left: Math.round(el.scrollLeft),
-            width: Math.round(el.clientWidth),
-          });
-        }}
+        className={axisStyles.canvasScroll}
+        onScroll={handleScroll}
       >
-        <div ref={stageRef} className={styles.plotStage} style={{ height: totalHeight }}>
+        <div ref={stageRef} className={axisStyles.plotStage} style={{ height: totalHeight }}>
           <svg
-            className={styles.svgLayer}
+            className={axisStyles.svgLayer}
             width={plotWidth}
             height={totalHeight}
             viewBox={`0 0 ${plotWidth} ${totalHeight}`}
@@ -483,24 +397,17 @@ function RankingsAxisCard({
           {/* Mouse brush-select zoom overlay on ruler */}
           <div
             className={styles.rulerOverlay}
-            onPointerDown={(event) => {
-              if (event.pointerType !== "mouse" || event.button !== 0 || !stageRef.current) return;
-              const rect = stageRef.current.getBoundingClientRect();
-              const localX = Math.max(PAD_X, Math.min(rect.width - PAD_X, event.clientX - rect.left));
-              const next: BrushState = { startX: localX, endX: localX, active: false };
-              brushRef.current = next;
-              setBrush(next);
-            }}
+            onPointerDown={startBrush}
           >
             {brush?.active ? (
               <div
-                className={styles.brushBox}
+                className={axisStyles.brushBox}
                 style={{
                   left: Math.min(brush.startX, brush.endX),
                   width: Math.max(2, Math.abs(brush.endX - brush.startX)),
                 }}
               >
-                <span className={styles.brushLabel}>
+                <span className={axisStyles.brushLabel}>
                   {formatRangeNum(
                     pixelXToScore(Math.min(brush.startX, brush.endX), viewDomain.min, viewDomain.max, plotWidth, PAD_X),
                     axis.isPercentage,
@@ -516,7 +423,7 @@ function RankingsAxisCard({
           </div>
 
           {/* Model node chips */}
-          <div className={styles.nodeLayer}>
+          <div className={axisStyles.nodeLayer}>
             {layout.items.length === 0 ? (
               <div className={styles.emptyAxis}>该坐标范围内暂无已评分模型</div>
             ) : null}
@@ -549,7 +456,7 @@ function RankingsAxisCard({
                     styles.nodeChip,
                     isLocked ? styles.nodeLocked : "",
                     isHovered && !isLocked ? styles.nodeHovered : "",
-                    isDimmed ? styles.nodeDimmed : "",
+                    isDimmed ? axisStyles.nodeDimmed : "",
                   ]
                     .filter(Boolean)
                     .join(" ")}
@@ -568,21 +475,21 @@ function RankingsAxisCard({
                   onBlur={() => setFocusedSlug((curr) => (curr === item.slug ? null : curr))}
                   onClick={() => onToggleLock(item.slug)}
                 >
-                  <span className={styles.nodeName}>
+                  <span className={axisStyles.nodeName}>
                     {truncatedBySlug[item.slug] ? (
                       (() => {
                         const parts = splitAxisChipName(point.name);
                         return parts.tail ? (
                           <>
-                            <span className={styles.nodeNameHead}>{parts.head}</span>
-                            <span className={styles.nodeNameTail}>{parts.tail}</span>
+                            <span className={axisStyles.nodeNameHead}>{parts.head}</span>
+                            <span className={axisStyles.nodeNameTail}>{parts.tail}</span>
                           </>
                         ) : (
-                          <span className={styles.nodeNameFull}>{point.name}</span>
+                          <span className={axisStyles.nodeNameFull}>{point.name}</span>
                         );
                       })()
                     ) : (
-                      <span className={styles.nodeNameFull}>{point.name}</span>
+                      <span className={axisStyles.nodeNameFull}>{point.name}</span>
                     )}
                   </span>
                   <span
@@ -597,7 +504,7 @@ function RankingsAxisCard({
 
             {calloutLayoutItem && calloutPoint && calloutBox ? (
               <div
-                className={`${styles.nodeCallout} ${lockedSlug === calloutLayoutItem.slug ? styles.nodeCalloutLocked : ""}`}
+                className={`${axisStyles.nodeCallout} ${lockedSlug === calloutLayoutItem.slug ? styles.nodeCalloutLocked : ""}`}
                 style={{
                   ...(calloutBox.anchorSide === "left"
                     ? { left: calloutBox.anchorX }
@@ -607,8 +514,8 @@ function RankingsAxisCard({
                   maxWidth: calloutBox.maxWidth,
                 }}
               >
-                <span className={styles.nodeCalloutName}>{calloutPoint.name}</span>
-                <span className={styles.nodeCalloutScore}>{calloutPoint.displayLabel}</span>
+                <span className={axisStyles.nodeCalloutName}>{calloutPoint.name}</span>
+                <span className={axisStyles.nodeCalloutScore}>{calloutPoint.displayLabel}</span>
               </div>
             ) : null}
           </div>
@@ -616,7 +523,7 @@ function RankingsAxisCard({
       </div>
 
       {layout.offscreenLeft.length > 0 || layout.offscreenRight.length > 0 ? (
-        <div className={styles.edgePillRow}>
+        <div className={axisStyles.edgePillRow}>
           <div>
             {layout.offscreenLeft.length > 0 ? (
               <button type="button" className={styles.edgePill} onClick={() => setCustomDomain(null)}>
@@ -653,7 +560,7 @@ function RankingsAxisCard({
                       data-offaxis-slug={model.slug}
                       className={`${styles.offPill} ${isLocked ? styles.offPillLocked : ""} ${
                         isHovered && !isLocked ? styles.offPillHovered : ""
-                      } ${isDimmed ? styles.nodeDimmed : ""}`}
+                      } ${isDimmed ? axisStyles.nodeDimmed : ""}`}
                       onMouseEnter={() => onHoverSlug(model.slug)}
                       onMouseLeave={() => onHoverSlug(hoveredSlug === model.slug ? null : hoveredSlug)}
                       onClick={() => onToggleLock(model.slug)}
@@ -681,7 +588,7 @@ function RankingsAxisCard({
                       data-offaxis-slug={model.slug}
                       className={`${styles.offPill} ${isLocked ? styles.offPillLocked : ""} ${
                         isHovered && !isLocked ? styles.offPillHovered : ""
-                      } ${isDimmed ? styles.nodeDimmed : ""}`}
+                      } ${isDimmed ? axisStyles.nodeDimmed : ""}`}
                       onMouseEnter={() => onHoverSlug(model.slug)}
                       onMouseLeave={() => onHoverSlug(hoveredSlug === model.slug ? null : hoveredSlug)}
                       onClick={() => onToggleLock(model.slug)}

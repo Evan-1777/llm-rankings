@@ -475,19 +475,6 @@
   color: var(--ink-3);
 }
 
-.notesEditor {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 24px;
-  max-width: 820px;
-}
-
-.notesActions {
-  display: flex;
-  justify-content: flex-end;
-}
-
 .readError {
   display: flex;
   align-items: center;

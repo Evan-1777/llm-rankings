@@ -65,46 +65,110 @@ func scanScores(rows *sql.Rows) ([]Score, error) {
 	return out, rows.Err()
 }
 
-// resolveRatingTarget resolves the writable model and dimension behind a rating
-// change: an unknown model or dimension is ErrNotFound, an archived dimension is
-// ErrArchived, a text dimension is ErrTextDimension, and a model outside the
-// dimension's edition is ErrNotInEdition. Zero-weight dimensions stay writable
-// because the stored value is still displayed.
-func (s *Store) resolveRatingTarget(ctx context.Context, modelSlug string, dimensionID int64) (int64, error) {
+func (s *Store) activeModelID(ctx context.Context, modelSlug string) (int64, error) {
 	var modelID int64
 	err := s.db.QueryRowContext(ctx, `SELECT id FROM models WHERE slug = ? COLLATE NOCASE AND archived_at IS NULL`, modelSlug).Scan(&modelID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNotFound
 	}
-	if err != nil {
-		return 0, err
-	}
+	return modelID, err
+}
 
-	var editionID int64
+// resolveWriteTarget resolves an active model and writable dimension in one
+// query. For numeric ratings/skips (wantText=false), archived dimensions return
+// ErrArchived and text dimensions return ErrTextDimension. For text writes
+// (wantText=true), archived dimensions return ErrNotFound so a stale editor
+// cannot resurrect text on a retired dimension, and numeric dimensions return
+// ErrNumericDimension. Zero-weight dimensions stay writable.
+func (s *Store) resolveWriteTarget(ctx context.Context, modelSlug string, dimensionID int64, wantText bool) (int64, error) {
+	var modelID int64
+	var dimID, joinedModelID sql.NullInt64
 	var archived sql.NullString
-	var textMode bool
-	err = s.db.QueryRowContext(ctx, `SELECT edition_id, archived_at, text_mode FROM dimensions WHERE id = ?`, dimensionID).Scan(&editionID, &archived, &textMode)
+	var textMode sql.NullBool
+	err := s.db.QueryRowContext(ctx, `SELECT m.id, d.id, d.archived_at, d.text_mode, em.model_id
+		FROM models m
+		LEFT JOIN dimensions d ON d.id = ?
+		LEFT JOIN edition_models em ON em.edition_id = d.edition_id AND em.model_id = m.id
+		WHERE m.slug = ? COLLATE NOCASE AND m.archived_at IS NULL`, dimensionID, modelSlug).
+		Scan(&modelID, &dimID, &archived, &textMode, &joinedModelID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNotFound
 	}
 	if err != nil {
 		return 0, err
 	}
+	if !dimID.Valid {
+		return 0, ErrNotFound
+	}
 	if archived.Valid {
+		if wantText {
+			return 0, ErrNotFound
+		}
 		return 0, ErrArchived
 	}
-	if textMode {
+	if wantText && !textMode.Bool {
+		return 0, ErrNumericDimension
+	}
+	if !wantText && textMode.Bool {
 		return 0, ErrTextDimension
 	}
-	var joined int
-	err = s.db.QueryRowContext(ctx, `SELECT 1 FROM edition_models WHERE edition_id = ? AND model_id = ?`, editionID, modelID).Scan(&joined)
-	if errors.Is(err, sql.ErrNoRows) {
+	if !joinedModelID.Valid {
 		return 0, ErrNotInEdition
 	}
-	if err != nil {
-		return 0, err
-	}
 	return modelID, nil
+}
+
+// resolveRatingTarget wraps resolveWriteTarget for numeric score and skip writes.
+func (s *Store) resolveRatingTarget(ctx context.Context, modelSlug string, dimensionID int64) (int64, error) {
+	return s.resolveWriteTarget(ctx, modelSlug, dimensionID, false)
+}
+
+// ScoreNotesForModelInEdition returns non-empty admin notes for a model within editionID.
+func (s *Store) ScoreNotesForModelInEdition(ctx context.Context, modelID, editionID int64) (map[int64]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT sc.dimension_id, sc.note
+		FROM scores sc
+		JOIN dimensions d ON d.id = sc.dimension_id
+		WHERE sc.model_id = ? AND d.edition_id = ? AND sc.note != ''`, modelID, editionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]string{}
+	for rows.Next() {
+		var dimID int64
+		var note string
+		if err := rows.Scan(&dimID, &note); err != nil {
+			return nil, err
+		}
+		out[dimID] = note
+	}
+	return out, rows.Err()
+}
+
+// AllScores returns every score joined with its dimension's edition ID, for bulk export.
+func (s *Store) AllScores(ctx context.Context) (map[int64][]Score, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT d.edition_id, sc.model_id, sc.dimension_id, sc.value, sc.note, sc.updated_at
+		FROM scores sc
+		JOIN dimensions d ON d.id = sc.dimension_id
+		ORDER BY d.edition_id, sc.model_id, sc.dimension_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]Score{}
+	for rows.Next() {
+		var editionID int64
+		var sc Score
+		var updated string
+		if err := rows.Scan(&editionID, &sc.ModelID, &sc.DimensionID, &sc.Value, &sc.Note, &updated); err != nil {
+			return nil, err
+		}
+		if sc.UpdatedAt, err = parseStamp(updated); err != nil {
+			return nil, err
+		}
+		out[editionID] = append(out[editionID], sc)
+	}
+	return out, rows.Err()
 }
 
 // UpsertScore writes a rating for an enabled dimension. A nil note keeps the
@@ -149,11 +213,7 @@ func (s *Store) UpsertScore(ctx context.Context, modelSlug string, dimensionID i
 // DeleteScore removes a model's rating for one dimension. A missing rating is
 // not an error so retried multi-request saves can converge.
 func (s *Store) DeleteScore(ctx context.Context, modelSlug string, dimensionID int64) error {
-	var modelID int64
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM models WHERE slug = ? COLLATE NOCASE AND archived_at IS NULL`, modelSlug).Scan(&modelID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
+	modelID, err := s.activeModelID(ctx, modelSlug)
 	if err != nil {
 		return err
 	}

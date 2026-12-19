@@ -178,6 +178,29 @@ export function formatDimension(value: number | null | undefined): string {
   return (Math.round(value * 10 + 1e-9) / 10).toFixed(1);
 }
 
+/** Quantizes a floating-point score to tenths while avoiding decimal boundary drift. */
+export function toTenths(value: number): number {
+  return Math.round(value * 10 + (value >= 0 ? 1e-9 : -1e-9));
+}
+
+export function fromTenths(tenths: number): number {
+  return Math.round(tenths) / 10;
+}
+
+export function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** Case-insensitive model filter matching name, vendor, or slug. */
+export function filterModelsByQuery<T extends { name: string; vendor: string; slug: string }>(
+  models: T[],
+  query: string,
+): T[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return models;
+  return models.filter((model) => `${model.name} ${model.vendor} ${model.slug}`.toLowerCase().includes(needle));
+}
+
 /**
  * Resolves the baseline of every dimension: the configured value wins,
  * otherwise the highest valid score across the provided score sets is used.
@@ -301,7 +324,7 @@ export interface DimensionGroup<T extends Dimension = Dimension> {
 }
 
 /** One board column: a merged group or a single dimension. */
-export type BoardColumn<T extends Dimension = Dimension> =
+type BoardColumn<T extends Dimension = Dimension> =
   | { kind: "group"; group: DimensionGroup<T> }
   | { kind: "dimension"; dimension: T };
 
@@ -419,7 +442,7 @@ export function compareNames(
   return a.slug < b.slug ? -1 : 1;
 }
 
-export interface SortOptions {
+interface SortOptions {
   /** Workbench view: rows without a composite lead in either direction, except under the model key. */
   unscoredFirst?: boolean;
   /** Group metadata for the group-<name> sort keys. */

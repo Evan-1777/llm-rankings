@@ -5,7 +5,6 @@ import (
 	"math"
 	"net/http"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"llmrank/internal/domain"
@@ -59,8 +58,8 @@ func toEditionResponse(e store.Edition) editionResponse {
 		SkipPercent:    e.SkipPercent,
 		UnratedPolicy:  e.UnratedPolicy,
 		UnratedPercent: e.UnratedPercent,
-		CreatedAt:      e.CreatedAt.UTC().Format(time.RFC3339),
-		UpdatedAt:      e.UpdatedAt.UTC().Format(time.RFC3339),
+		CreatedAt:      formatTimeRFC3339(e.CreatedAt),
+		UpdatedAt:      formatTimeRFC3339(e.UpdatedAt),
 	}
 }
 
@@ -222,6 +221,7 @@ func (s *Server) handleCreateEdition(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
+	s.invalidateCache()
 	writeJSON(w, http.StatusCreated, toEditionResponse(e))
 }
 
@@ -259,6 +259,7 @@ func (s *Server) handleReorderEditions(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
+	s.invalidateCache()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -333,6 +334,7 @@ func (s *Server) handleUpdateEdition(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
+	s.invalidateCache()
 	writeJSON(w, http.StatusOK, toEditionResponse(updated))
 }
 
@@ -384,6 +386,7 @@ func (s *Server) handleCopyEdition(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
+	s.invalidateCache()
 	writeJSON(w, http.StatusCreated, toEditionResponse(copied))
 }
 
@@ -397,6 +400,7 @@ func (s *Server) handleDeleteEdition(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
+	s.invalidateCache()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -464,6 +468,7 @@ func (s *Server) handleSyncEditionModels(w http.ResponseWriter, r *http.Request)
 		s.writeStoreError(w, err)
 		return
 	}
+	s.invalidateCache()
 	entries, err := s.store.ListEditionModels(r.Context(), ed.ID)
 	if err != nil {
 		s.internalError(w, err)

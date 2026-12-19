@@ -1,6 +1,6 @@
 import type { EditionImputation, RankingDimension, RankingModel } from "../api/types.ts";
 import type { QuickEditAction, QuickEditCell, QuickEditChange } from "./quickEdit.ts";
-import { compareNames, composite, computeImputedValue, convertScore, editionImputation, formatDimension, resolveBaselines } from "./ranking.ts";
+import { compareNames, compareText, composite, computeImputedValue, convertScore, editionImputation, formatDimension, fromTenths, resolveBaselines, toTenths } from "./ranking.ts";
 
 export type AxisModelMeta = Record<string, { name: string; slug: string }>;
 
@@ -11,7 +11,7 @@ export interface AxisState {
   anchorSlug: string | null;
 }
 
-export interface AxisGap {
+interface AxisGap {
   index: number;
   upperSlug: string;
   lowerSlug: string;
@@ -29,7 +29,7 @@ export type AxisDropTarget =
   | { kind: "tie"; targetSlug: string }
   | { kind: "between"; upperSlug: string; lowerSlug: string };
 
-export interface AxisPreviewRow {
+interface AxisPreviewRow {
   slug: string;
   name: string;
   vendor: string;
@@ -45,24 +45,12 @@ export interface AxisPreviewRow {
   scoredCount: number;
 }
 
-export interface AxisImpactPreview {
+interface AxisImpactPreview {
   rows: AxisPreviewRow[];
   bySlug: Record<string, AxisPreviewRow>;
   skipMedian: number | null;
   unratedValue: number | null;
   effectiveBaselineMax: number | null;
-}
-
-function toTenths(value: number): number {
-  return Math.round(value * 10 + (value >= 0 ? 1e-9 : -1e-9));
-}
-
-function fromTenths(tenths: number): number {
-  return Math.round(tenths) / 10;
-}
-
-function compareText(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function metaOf(slug: string, modelMeta?: AxisModelMeta): { name: string; slug: string } {
@@ -322,7 +310,7 @@ export function placeModelOnAxis(
   };
 }
 
-export interface NeighborDeltas {
+interface NeighborDeltas {
   leftSlug: string | null;
   leftDelta: number | null;
   rightSlug: string | null;

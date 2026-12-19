@@ -1904,3 +1904,92 @@ func TestPerEditionImputationPolicyIsolationCopyAndExport(t *testing.T) {
 		t.Fatalf("export policies = %d %s", code, expBody)
 	}
 }
+
+func TestCacheInvalidationAndIsolation(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	e.ensureDefaultEdition(t)
+
+	d1 := createDimension(t, e, "Logic", 100)
+	createModel(t, e, "a", "Alpha")
+	createModel(t, e, "b", "Beta")
+
+	// Hide "b" so anonymous and admin+includeHidden stay strictly isolated.
+	code, _, _ := e.do(t, e.admin, http.MethodPut, "/api/editions/v1/models", map[string]any{
+		"hidden": map[string]bool{"b": true},
+	}, nil)
+	if code != http.StatusOK {
+		t.Fatalf("hide b = %d", code)
+	}
+	// Create an unpublished draft edition.
+	code, _, _ = e.do(t, e.admin, http.MethodPost, "/api/editions", map[string]any{
+		"name": "Draft", "slug": "draft-1",
+	}, nil)
+	if code != http.StatusCreated {
+		t.Fatalf("create draft = %d", code)
+	}
+
+	// Score put invalidates cache.
+	code, _, _ = e.do(t, e.admin, http.MethodPut, "/api/models/a/scores/"+itoa(d1), map[string]any{"value": 80}, nil)
+	if code != http.StatusOK {
+		t.Fatalf("put score = %d", code)
+	}
+	// Warm anonymous cache and verify no-store header.
+	code, pubBody, hdr := e.do(t, e.anon, http.MethodGet, "/api/rankings", nil, nil)
+	if code != http.StatusOK || hdr.Get("Cache-Control") != "no-store" || strings.Contains(string(pubBody), `"slug":"b"`) {
+		t.Fatalf("anon rankings = %d cc=%q body=%s", code, hdr.Get("Cache-Control"), pubBody)
+	}
+	// Admin includeHidden sees "b" without polluting anon cache.
+	code, adminBody, _ := e.do(t, e.admin, http.MethodGet, "/api/rankings?includeHidden=1", nil, nil)
+	if code != http.StatusOK || !strings.Contains(string(adminBody), `"slug":"b"`) {
+		t.Fatalf("admin rankings = %d %s", code, adminBody)
+	}
+	// Draft edition 404 for anonymous even after admin accesses it.
+	code, _, _ = e.do(t, e.admin, http.MethodGet, "/api/rankings?edition=draft-1", nil, nil)
+	if code != http.StatusOK {
+		t.Fatalf("admin draft = %d", code)
+	}
+	code, _, _ = e.do(t, e.anon, http.MethodGet, "/api/rankings?edition=draft-1", nil, nil)
+	if code != http.StatusNotFound {
+		t.Fatalf("anon draft = %d, want 404", code)
+	}
+	// Skip invalidates cache immediately.
+	code, _, _ = e.do(t, e.admin, http.MethodPut, "/api/models/a/skips/"+itoa(d1), nil, nil)
+	if code != http.StatusNoContent {
+		t.Fatalf("put skip = %d", code)
+	}
+	code, afterSkip, _ := e.do(t, e.anon, http.MethodGet, "/api/rankings", nil, nil)
+	if code != http.StatusOK || !strings.Contains(string(afterSkip), `"skips":[`+itoa(d1)+`]`) {
+		t.Fatalf("rankings after skip = %d %s", code, afterSkip)
+	}
+	// Archive model invalidates cache.
+	code, _, _ = e.do(t, e.admin, http.MethodPost, "/api/models/a/archive", nil, nil)
+	if code != http.StatusOK {
+		t.Fatalf("archive a = %d", code)
+	}
+	code, afterArchive, _ := e.do(t, e.anon, http.MethodGet, "/api/rankings", nil, nil)
+	if code != http.StatusOK || strings.Contains(string(afterArchive), `"slug":"a"`) {
+		t.Fatalf("rankings after archive = %d %s", code, afterArchive)
+	}
+	// Maintenance toggle invalidates displaySettings cache.
+	code, _, _ = e.do(t, e.admin, http.MethodPut, "/api/display-settings", map[string]any{
+		"scorePercentageMode": false, "scorePercentageMaxMode": false, "maintenanceMode": true,
+	}, nil)
+	if code != http.StatusOK {
+		t.Fatalf("enable maintenance = %d", code)
+	}
+	code, _, _ = e.do(t, e.anon, http.MethodGet, "/api/rankings", nil, nil)
+	if code != http.StatusServiceUnavailable {
+		t.Fatalf("rankings under maintenance = %d, want 503", code)
+	}
+	code, _, _ = e.do(t, e.admin, http.MethodPut, "/api/display-settings", map[string]any{
+		"scorePercentageMode": false, "scorePercentageMaxMode": false, "maintenanceMode": false,
+	}, nil)
+	if code != http.StatusOK {
+		t.Fatalf("disable maintenance = %d", code)
+	}
+	code, _, _ = e.do(t, e.anon, http.MethodGet, "/api/rankings", nil, nil)
+	if code != http.StatusOK {
+		t.Fatalf("rankings after maintenance off = %d, want 200", code)
+	}
+}

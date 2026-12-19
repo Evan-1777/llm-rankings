@@ -283,16 +283,6 @@
   white-space: nowrap;
 }
 
-.editBar {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 40;
-  background: var(--paper);
-  border-top: 1px solid var(--ink);
-}
-
 .editBarInner {
   display: flex;
   align-items: center;

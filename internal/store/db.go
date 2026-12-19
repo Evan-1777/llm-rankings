@@ -41,7 +41,9 @@ type Store struct {
 
 // Open opens the database, applies pending migrations and returns a store.
 func Open(path string) (*Store, error) {
-	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
+	// ponytail: WAL + NORMAL is crash-safe for a single-process personal VPS;
+	// only OS power loss can drop the very last committed transaction.
+	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=foreign_keys(1)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
@@ -208,26 +210,22 @@ func (s *Store) MaxUpdatedAtForEdition(ctx context.Context, editionID int64) (*t
 }
 
 // CountsForEdition returns visible participating model, enabled-dimension and
-// scored-model counts for one edition.
+// scored-model counts for one edition in a single query.
 func (s *Store) CountsForEdition(ctx context.Context, editionID int64) (Counts, error) {
 	var c Counts
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*)
-		FROM edition_models em
-		JOIN models m ON m.id = em.model_id
-		WHERE em.edition_id = ? AND m.archived_at IS NULL AND em.hidden = 0`, editionID).Scan(&c.Models); err != nil {
-		return c, err
-	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dimensions WHERE edition_id = ? AND archived_at IS NULL`, editionID).Scan(&c.Dimensions); err != nil {
-		return c, err
-	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT sc.model_id)
-		FROM scores sc
-		JOIN dimensions d ON d.id = sc.dimension_id
-		JOIN edition_models em ON em.edition_id = d.edition_id AND em.model_id = sc.model_id
-		JOIN models m ON m.id = sc.model_id
-		WHERE d.edition_id = ? AND d.archived_at IS NULL AND d.weight > 0 AND m.archived_at IS NULL AND em.hidden = 0
-			AND NOT EXISTS (SELECT 1 FROM score_skips sk WHERE sk.model_id = sc.model_id AND sk.dimension_id = sc.dimension_id)`, editionID).Scan(&c.ScoredModels); err != nil {
-		return c, err
-	}
-	return c, nil
+	err := s.db.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*)
+			FROM edition_models em
+			JOIN models m ON m.id = em.model_id
+			WHERE em.edition_id = ? AND m.archived_at IS NULL AND em.hidden = 0),
+		(SELECT COUNT(*) FROM dimensions WHERE edition_id = ? AND archived_at IS NULL),
+		(SELECT COUNT(DISTINCT sc.model_id)
+			FROM scores sc
+			JOIN dimensions d ON d.id = sc.dimension_id
+			JOIN edition_models em ON em.edition_id = d.edition_id AND em.model_id = sc.model_id
+			JOIN models m ON m.id = sc.model_id
+			WHERE d.edition_id = ? AND d.archived_at IS NULL AND d.weight > 0 AND m.archived_at IS NULL AND em.hidden = 0
+				AND NOT EXISTS (SELECT 1 FROM score_skips sk WHERE sk.model_id = sc.model_id AND sk.dimension_id = sc.dimension_id))`,
+		editionID, editionID, editionID).Scan(&c.Models, &c.Dimensions, &c.ScoredModels)
+	return c, err
 }

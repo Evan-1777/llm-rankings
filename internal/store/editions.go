@@ -98,6 +98,17 @@ type EditionModelLink struct {
 
 const editionColumns = "id, slug, name, published, is_default, position, ranking_notes, skip_policy, skip_percent, unrated_policy, unrated_percent, created_at, updated_at"
 
+func applyEditionTimestamps(e *Edition, created, updated string) error {
+	var err error
+	if e.CreatedAt, err = parseStamp(created); err != nil {
+		return err
+	}
+	if e.UpdatedAt, err = parseStamp(updated); err != nil {
+		return err
+	}
+	return nil
+}
+
 func scanEdition(row rowScanner) (Edition, error) {
 	var e Edition
 	var created, updated string
@@ -108,11 +119,7 @@ func scanEdition(row rowScanner) (Edition, error) {
 	); err != nil {
 		return e, err
 	}
-	var err error
-	if e.CreatedAt, err = parseStamp(created); err != nil {
-		return e, err
-	}
-	if e.UpdatedAt, err = parseStamp(updated); err != nil {
+	if err := applyEditionTimestamps(&e, created, updated); err != nil {
 		return e, err
 	}
 	return e, nil
@@ -147,10 +154,7 @@ func (s *Store) ListEditions(ctx context.Context, includeDrafts bool) ([]Edition
 		); err != nil {
 			return nil, err
 		}
-		if es.CreatedAt, err = parseStamp(created); err != nil {
-			return nil, err
-		}
-		if es.UpdatedAt, err = parseStamp(updated); err != nil {
+		if err := applyEditionTimestamps(&es.Edition, created, updated); err != nil {
 			return nil, err
 		}
 		out = append(out, es)
@@ -385,59 +389,13 @@ func (s *Store) CopyEdition(ctx context.Context, sourceID int64, opts EditionCop
 		return Edition{}, err
 	}
 
-	dimMap := make(map[int64]int64)
 	if opts.CopyDimensions {
-		type srcDim struct {
-			id          int64
-			name        string
-			description string
-			weight      int
-			textMode    bool
-			baselineMax sql.NullFloat64
-			groupName   sql.NullString
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, name, description, weight, text_mode, baseline_max, group_name
+		if _, err := tx.ExecContext(ctx, `INSERT INTO dimensions (edition_id, name, description, weight, text_mode, baseline_max, group_name, position, created_at, updated_at)
+			SELECT ?, name, description, weight, text_mode, baseline_max, group_name,
+				ROW_NUMBER() OVER (ORDER BY position, id), ?, ?
 			FROM dimensions
-			WHERE edition_id = ? AND archived_at IS NULL
-			ORDER BY position, id`, sourceID)
-		if err != nil {
+			WHERE edition_id = ? AND archived_at IS NULL`, newID, now, now, sourceID); err != nil {
 			return Edition{}, err
-		}
-		var dims []srcDim
-		for rows.Next() {
-			var d srcDim
-			if err := rows.Scan(&d.id, &d.name, &d.description, &d.weight, &d.textMode, &d.baselineMax, &d.groupName); err != nil {
-				rows.Close()
-				return Edition{}, err
-			}
-			dims = append(dims, d)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return Edition{}, err
-		}
-		rows.Close()
-
-		for i, d := range dims {
-			var baseline any
-			if d.baselineMax.Valid {
-				baseline = d.baselineMax.Float64
-			}
-			var group any
-			if d.groupName.Valid {
-				group = d.groupName.String
-			}
-			dimRes, err := tx.ExecContext(ctx, `INSERT INTO dimensions (edition_id, name, description, weight, text_mode, baseline_max, group_name, position, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				newID, d.name, d.description, d.weight, d.textMode, baseline, group, i+1, now, now)
-			if err != nil {
-				return Edition{}, err
-			}
-			newDimID, err := dimRes.LastInsertId()
-			if err != nil {
-				return Edition{}, err
-			}
-			dimMap[d.id] = newDimID
 		}
 	}
 
@@ -452,31 +410,40 @@ func (s *Store) CopyEdition(ctx context.Context, sourceID int64, opts EditionCop
 	}
 
 	if opts.CopyScores && opts.CopyDimensions && opts.CopyModels {
-		for oldDimID, newDimID := range dimMap {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO scores (model_id, dimension_id, value, note, updated_at)
-				SELECT sc.model_id, ?, sc.value, sc.note, sc.updated_at
-				FROM scores sc
-				JOIN edition_models em ON em.edition_id = ? AND em.model_id = sc.model_id
-				JOIN models m ON m.id = sc.model_id
-				WHERE sc.dimension_id = ? AND m.archived_at IS NULL`, newDimID, sourceID, oldDimID); err != nil {
-				return Edition{}, err
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO score_skips (model_id, dimension_id, created_at)
-				SELECT sk.model_id, ?, sk.created_at
-				FROM score_skips sk
-				JOIN edition_models em ON em.edition_id = ? AND em.model_id = sk.model_id
-				JOIN models m ON m.id = sk.model_id
-				WHERE sk.dimension_id = ? AND m.archived_at IS NULL`, newDimID, sourceID, oldDimID); err != nil {
-				return Edition{}, err
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO dimension_texts (model_id, dimension_id, content, updated_at)
-				SELECT dt.model_id, ?, dt.content, dt.updated_at
-				FROM dimension_texts dt
-				JOIN edition_models em ON em.edition_id = ? AND em.model_id = dt.model_id
-				JOIN models m ON m.id = dt.model_id
-				WHERE dt.dimension_id = ? AND m.archived_at IS NULL`, newDimID, sourceID, oldDimID); err != nil {
-				return Edition{}, err
-			}
+		// dimensions has UNIQUE(edition_id, name COLLATE NOCASE), and only unarchived
+		// source dimensions are copied above, so joining by name maps 1:1.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO scores (model_id, dimension_id, value, note, updated_at)
+			SELECT sc.model_id, dst_d.id, sc.value, sc.note, sc.updated_at
+			FROM scores sc
+			JOIN dimensions src_d ON src_d.id = sc.dimension_id
+			JOIN dimensions dst_d ON dst_d.edition_id = ? AND dst_d.name = src_d.name COLLATE NOCASE
+			JOIN edition_models em ON em.edition_id = ? AND em.model_id = sc.model_id
+			JOIN models m ON m.id = sc.model_id
+			WHERE src_d.edition_id = ? AND src_d.archived_at IS NULL AND m.archived_at IS NULL`,
+			newID, sourceID, sourceID); err != nil {
+			return Edition{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO score_skips (model_id, dimension_id, created_at)
+			SELECT sk.model_id, dst_d.id, sk.created_at
+			FROM score_skips sk
+			JOIN dimensions src_d ON src_d.id = sk.dimension_id
+			JOIN dimensions dst_d ON dst_d.edition_id = ? AND dst_d.name = src_d.name COLLATE NOCASE
+			JOIN edition_models em ON em.edition_id = ? AND em.model_id = sk.model_id
+			JOIN models m ON m.id = sk.model_id
+			WHERE src_d.edition_id = ? AND src_d.archived_at IS NULL AND m.archived_at IS NULL`,
+			newID, sourceID, sourceID); err != nil {
+			return Edition{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO dimension_texts (model_id, dimension_id, content, updated_at)
+			SELECT dt.model_id, dst_d.id, dt.content, dt.updated_at
+			FROM dimension_texts dt
+			JOIN dimensions src_d ON src_d.id = dt.dimension_id
+			JOIN dimensions dst_d ON dst_d.edition_id = ? AND dst_d.name = src_d.name COLLATE NOCASE
+			JOIN edition_models em ON em.edition_id = ? AND em.model_id = dt.model_id
+			JOIN models m ON m.id = dt.model_id
+			WHERE src_d.edition_id = ? AND src_d.archived_at IS NULL AND m.archived_at IS NULL`,
+			newID, sourceID, sourceID); err != nil {
+			return Edition{}, err
 		}
 	}
 
@@ -562,6 +529,29 @@ func (s *Store) EditionModelLinks(ctx context.Context, editionID int64) ([]Editi
 	return out, rows.Err()
 }
 
+// AllEditionModelLinks returns every joined model link grouped by edition ID, for bulk export.
+func (s *Store) AllEditionModelLinks(ctx context.Context) (map[int64][]EditionModelLink, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT em.edition_id, em.model_id, m.slug, em.hidden
+		FROM edition_models em
+		JOIN models m ON m.id = em.model_id
+		ORDER BY em.edition_id, m.name COLLATE NOCASE, m.slug`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := map[int64][]EditionModelLink{}
+	for rows.Next() {
+		var editionID int64
+		var item EditionModelLink
+		if err := rows.Scan(&editionID, &item.ModelID, &item.ModelSlug, &item.Hidden); err != nil {
+			return nil, err
+		}
+		out[editionID] = append(out[editionID], item)
+	}
+	return out, rows.Err()
+}
+
 // SyncEditionModels atomically applies participation additions/removals and per-edition
 // hidden toggles without touching persistent scores, skips or dimension texts.
 func (s *Store) SyncEditionModels(ctx context.Context, editionID int64, addSlugs, removeSlugs []string, hidden map[string]bool) error {
@@ -637,10 +627,7 @@ func (s *Store) ListEditionsForModel(ctx context.Context, modelID int64, include
 		); err != nil {
 			return nil, nil, err
 		}
-		if e.CreatedAt, err = parseStamp(created); err != nil {
-			return nil, nil, err
-		}
-		if e.UpdatedAt, err = parseStamp(updated); err != nil {
+		if err := applyEditionTimestamps(&e, created, updated); err != nil {
 			return nil, nil, err
 		}
 		editions = append(editions, e)

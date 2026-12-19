@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import type { RankingModel, Rankings } from "../api/types";
-import { formatScore } from "../domain/ranking";
+import { filterModelsByQuery, formatScore } from "../domain/ranking";
 import type { GeminiExportPalette } from "../lib/exportGeminiImage";
 import { displayScoreLabel, type ScoreDisplayMode } from "../lib/scoreEmphasis";
 import {
@@ -19,7 +19,7 @@ import { ErrorState, PageLoading } from "./States";
 import styles from "./BoardExportDialog.module.css";
 import ui from "./ui.module.css";
 
-export interface BoardExportDialogProps {
+interface BoardExportDialogProps {
   open: boolean;
   publicRankings: Rankings;
   compareSlugs: string[];
@@ -113,13 +113,7 @@ export function BoardExportDialog({
 
   const atLimit = selectedSlugs.length >= MAX_GEMINI_MODELS;
 
-  const filteredModels = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    if (!needle) return adminModels;
-    return adminModels.filter((model) =>
-      `${model.name} ${model.vendor} ${model.slug}`.toLowerCase().includes(needle),
-    );
-  }, [adminModels, search]);
+  const filteredModels = useMemo(() => filterModelsByQuery(adminModels, search), [adminModels, search]);
 
   const canExport =
     mode === "board"
@@ -366,7 +360,7 @@ export function BoardExportDialog({
                     <div className={styles.searchBar}>
                       <input
                         type="search"
-                        className={styles.searchInput}
+                        className={ui.searchInput}
                         value={search}
                         disabled={exporting}
                         onChange={(event) => setSearch(event.target.value)}

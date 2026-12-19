@@ -16,7 +16,7 @@ import { Button, IconButton } from "./Button";
 import { Icon } from "./Icons";
 import styles from "./AxisInspector.module.css";
 
-export interface AxisInspectorProps {
+interface AxisInspectorProps {
   axisState: AxisState;
   selectedSlug: string | null;
   axisRank: number | null;

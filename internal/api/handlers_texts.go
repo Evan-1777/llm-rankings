@@ -37,6 +37,7 @@ func (s *Server) handlePutModelText(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
+	s.invalidateCache()
 	if *input.Text == "" {
 		w.WriteHeader(http.StatusNoContent)
 		return

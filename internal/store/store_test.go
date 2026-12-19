@@ -1112,3 +1112,103 @@ func TestEditionCRUDCopyOrderSyncAndResolve(t *testing.T) {
 		t.Fatalf("deleting edition must preserve global models, got %d err=%v", len(globals), err)
 	}
 }
+
+func TestCopyEditionBulkConsistency(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTest(t)
+
+	src, err := s.CreateEdition(ctx, "src", "Source", "notes", EditionImputation{
+		SkipPolicy: "median_pct", SkipPercent: 60, UnratedPolicy: "exclude", UnratedPercent: 0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dNum1, err := s.CreateDimension(ctx, src.ID, "Alpha", "", 40, false, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dNum2, err := s.CreateDimension(ctx, src.ID, "Beta", "", 60, false, ptrFloat(100), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dArch, err := s.CreateDimension(ctx, src.ID, "Retired", "", 20, false, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetDimensionArchived(ctx, dArch.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	dText, err := s.CreateDimension(ctx, src.ID, "Notes", "", 0, true, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m1, err := s.CreateModel(ctx, "m1", "Model 1", "V", "", &src.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2, err := s.CreateModel(ctx, "m2", "Model 2", "V", "", &src.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mArch, err := s.CreateModel(ctx, "m-arch", "Archived", "V", "", &src.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SyncEditionModels(ctx, src.ID, nil, nil, map[string]bool{"m2": true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertScore(ctx, m1.Slug, dNum1.ID, 80, notePtr("n1")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertScore(ctx, m2.Slug, dNum1.ID, 90, notePtr("n2")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertScore(ctx, mArch.Slug, dNum1.ID, 99, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSkip(ctx, m1.Slug, dNum2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDimensionText(ctx, m1.Slug, dText.ID, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetModelArchived(ctx, mArch.ID, true); err != nil {
+		t.Fatal(err)
+	}
+
+	dst, err := s.CopyEdition(ctx, src.ID, EditionCopyOptions{
+		Name: "Dest", Slug: "dst",
+		CopyDimensions: true, CopyModels: true, CopyScores: true, CopyNotes: true,
+	})
+	if err != nil {
+		t.Fatalf("CopyEdition: %v", err)
+	}
+	dstDims, err := s.ListDimensions(ctx, dst.ID, true)
+	if err != nil || len(dstDims) != 3 {
+		t.Fatalf("dst dims = %d (want 3, excluding archived), err=%v", len(dstDims), err)
+	}
+	dstLinks, err := s.EditionModelLinks(ctx, dst.ID)
+	if err != nil || len(dstLinks) != 2 {
+		t.Fatalf("dst links = %d (want 2, excluding archived model), err=%v", len(dstLinks), err)
+	}
+	dstHidden := map[string]bool{}
+	for _, l := range dstLinks {
+		dstHidden[l.ModelSlug] = l.Hidden
+	}
+	if !dstHidden["m2"] || dstHidden["m1"] {
+		t.Fatalf("hidden flags mismatch: %+v", dstHidden)
+	}
+	dstScores, err := s.ScoresForEdition(ctx, dst.ID)
+	if err != nil || len(dstScores) != 2 {
+		t.Fatalf("dst scores = %d (want 2), err=%v", len(dstScores), err)
+	}
+	dstSkips, err := s.SkipsForEdition(ctx, dst.ID)
+	if err != nil || len(dstSkips) != 1 || dstSkips[0].ModelID != m1.ID {
+		t.Fatalf("dst skips = %+v err=%v", dstSkips, err)
+	}
+	dstTexts, err := s.TextsForEdition(ctx, dst.ID)
+	if err != nil || len(dstTexts) != 1 || dstTexts[0].Content != "hello" {
+		t.Fatalf("dst texts = %+v err=%v", dstTexts, err)
+	}
+}

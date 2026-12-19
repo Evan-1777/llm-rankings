@@ -6,11 +6,42 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"llmrank/internal/auth"
 	"llmrank/internal/store"
 )
+
+const maxRankingsCacheEntries = 64
+
+type rankingCacheKey struct {
+	editionID     int64
+	includeHidden bool
+}
+
+// ponytail: single-process in-memory cache invalidated on every write; fits
+// a single SQLite write connection with zero external cache dependencies.
+type apiCache struct {
+	mu              sync.RWMutex
+	version         uint64
+	snapshots       map[int64]rankingSnapshot
+	rankingsJSON    map[rankingCacheKey][]byte
+	displaySettings *store.DisplaySettings
+	editions        map[string]store.Edition
+	pubDefaultSet   bool
+	pubDefault      *store.Edition
+	adminDefaultSet bool
+	adminDefault    *store.Edition
+}
+
+func newAPICache() apiCache {
+	return apiCache{
+		snapshots:    make(map[int64]rankingSnapshot),
+		rankingsJSON: make(map[rankingCacheKey][]byte),
+		editions:     make(map[string]store.Edition),
+	}
+}
 
 // Server wires storage, authentication and HTTP handlers.
 type Server struct {
@@ -21,6 +52,7 @@ type Server struct {
 	static     http.Handler
 	trustProxy bool
 	now        func() time.Time
+	cache      apiCache
 }
 
 // New builds the complete HTTP handler, including static assets and SPA fallback.
@@ -36,6 +68,7 @@ func New(st *store.Store, mgr *auth.Manager, logger *slog.Logger, dist fs.FS, tr
 		static:     newStaticHandler(dist),
 		trustProxy: trustProxy,
 		now:        time.Now,
+		cache:      newAPICache(),
 	}
 
 	mux := http.NewServeMux()
@@ -100,4 +133,35 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleAPINotFound(w http.ResponseWriter, _ *http.Request) {
 	writeError(w, http.StatusNotFound, "not_found", "接口不存在")
+}
+
+func (s *Server) invalidateCache() {
+	s.cache.mu.Lock()
+	s.cache.version++
+	clear(s.cache.snapshots)
+	clear(s.cache.rankingsJSON)
+	clear(s.cache.editions)
+	s.cache.pubDefaultSet = false
+	s.cache.pubDefault = nil
+	s.cache.adminDefaultSet = false
+	s.cache.adminDefault = nil
+	s.cache.mu.Unlock()
+}
+
+func (s *Server) invalidateDisplayCache() {
+	s.cache.mu.Lock()
+	s.cache.version++
+	s.cache.displaySettings = nil
+	s.cache.mu.Unlock()
+}
+
+func (s *Server) cacheVersion() uint64 {
+	s.cache.mu.RLock()
+	v := s.cache.version
+	s.cache.mu.RUnlock()
+	return v
+}
+
+func formatTimeRFC3339(t time.Time) string {
+	return t.UTC().Format(time.RFC3339)
 }

@@ -1,29 +1,18 @@
 package api
 
 import (
+	"bufio"
 	"encoding/json"
 	"net/http"
-	"time"
+
+	"llmrank/internal/store"
 )
 
 type exportResponse struct {
 	Version    int             `json:"version"`
 	ExportedAt string          `json:"exportedAt"`
-	Models     []exportModel   `json:"models"`
+	Models     []modelResponse `json:"models"`
 	Editions   []exportEdition `json:"editions"`
-}
-
-type exportModel struct {
-	Slug             string  `json:"slug"`
-	Name             string  `json:"name"`
-	Vendor           string  `json:"vendor"`
-	Notes            string  `json:"notes"`
-	ArchivedAt       *string `json:"archivedAt"`
-	Commentary       string  `json:"commentary"`
-	CommentaryPublic bool    `json:"commentaryPublic"`
-	CommentaryAt     string  `json:"commentaryAt"`
-	CreatedAt        string  `json:"createdAt"`
-	UpdatedAt        string  `json:"updatedAt"`
 }
 
 type exportEdition struct {
@@ -84,64 +73,66 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
+	allLinks, err := s.store.AllEditionModelLinks(ctx)
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	allDims, err := s.store.ListAllDimensions(ctx)
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	allScores, err := s.store.AllScores(ctx)
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	allSkips, err := s.store.AllSkips(ctx)
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	allTexts, err := s.store.AllTexts(ctx)
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
 
 	slugByID := make(map[int64]string, len(models))
-	exportModels := make([]exportModel, 0, len(models))
+	activeByID := make(map[int64]store.ModelSummary, len(models))
+	exportModels := make([]modelResponse, 0, len(models))
 	for _, m := range models {
 		slugByID[m.ID] = m.Slug
-		exportModels = append(exportModels, exportModel{
-			Slug:             m.Slug,
-			Name:             m.Name,
-			Vendor:           m.Vendor,
-			Notes:            m.Notes,
-			ArchivedAt:       stampString(m.ArchivedAt),
-			Commentary:       m.Commentary,
-			CommentaryPublic: m.CommentaryPublic,
-			CommentaryAt:     m.CommentaryAt,
-			CreatedAt:        m.CreatedAt.UTC().Format(time.RFC3339),
-			UpdatedAt:        m.UpdatedAt.UTC().Format(time.RFC3339),
-		})
+		if m.ArchivedAt == nil {
+			activeByID[m.ID] = m
+		}
+		exportModels = append(exportModels, toModelResponse(m.Model))
+	}
+
+	dimsByEdition := make(map[int64][]store.Dimension, len(editions))
+	for _, d := range allDims {
+		dimsByEdition[d.EditionID] = append(dimsByEdition[d.EditionID], d)
 	}
 
 	exportEditions := make([]exportEdition, 0, len(editions))
 	for _, ed := range editions {
-		links, err := s.store.EditionModelLinks(ctx, ed.ID)
-		if err != nil {
-			s.internalError(w, err)
-			return
-		}
-		dims, err := s.store.ListDimensions(ctx, ed.ID, true)
-		if err != nil {
-			s.internalError(w, err)
-			return
-		}
-		activeModels, err := s.store.ListModelsForEdition(ctx, ed.ID)
-		if err != nil {
-			s.internalError(w, err)
-			return
-		}
-		scores, err := s.store.ScoresForEdition(ctx, ed.ID)
-		if err != nil {
-			s.internalError(w, err)
-			return
-		}
-		skips, err := s.store.SkipsForEdition(ctx, ed.ID)
-		if err != nil {
-			s.internalError(w, err)
-			return
-		}
-		texts, err := s.store.TextsForEdition(ctx, ed.ID)
-		if err != nil {
-			s.internalError(w, err)
-			return
-		}
+		links := allLinks[ed.ID]
+		dims := dimsByEdition[ed.ID]
+		scores := allScores[ed.ID]
+		skips := allSkips[ed.ID]
+		texts := allTexts[ed.ID]
 
+		activeModels := make([]store.ModelSummary, 0, len(links))
 		edModels := make([]exportEditionModel, 0, len(links))
 		for _, l := range links {
 			edModels = append(edModels, exportEditionModel{
 				ModelSlug: l.ModelSlug,
 				Hidden:    l.Hidden,
 			})
+			if m, ok := activeByID[l.ModelID]; ok {
+				activeModels = append(activeModels, m)
+			}
 		}
 		edScores := make([]exportScore, 0, len(scores))
 		for _, sc := range scores {
@@ -150,7 +141,7 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 				DimensionID: sc.DimensionID,
 				Value:       sc.Value,
 				Note:        sc.Note,
-				UpdatedAt:   sc.UpdatedAt.UTC().Format(time.RFC3339),
+				UpdatedAt:   formatTimeRFC3339(sc.UpdatedAt),
 			})
 		}
 		edSkips := make([]exportSkip, 0, len(skips))
@@ -166,7 +157,7 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 				ModelSlug:   slugByID[text.ModelID],
 				DimensionID: text.DimensionID,
 				Content:     text.Content,
-				UpdatedAt:   text.UpdatedAt.UTC().Format(time.RFC3339),
+				UpdatedAt:   formatTimeRFC3339(text.UpdatedAt),
 			})
 		}
 		exportEditions = append(exportEditions, exportEdition{
@@ -181,8 +172,8 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 			SkipPercent:    ed.SkipPercent,
 			UnratedPolicy:  ed.UnratedPolicy,
 			UnratedPercent: ed.UnratedPercent,
-			CreatedAt:      ed.CreatedAt.UTC().Format(time.RFC3339),
-			UpdatedAt:      ed.UpdatedAt.UTC().Format(time.RFC3339),
+			CreatedAt:      formatTimeRFC3339(ed.CreatedAt),
+			UpdatedAt:      formatTimeRFC3339(ed.UpdatedAt),
 			Models:         edModels,
 			Dimensions:     toDimensionResponses(dims, effectiveBaselinesFor(dims, activeModels, scores)),
 			Scores:         edScores,
@@ -192,18 +183,18 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := s.now().UTC()
-	payload, err := json.MarshalIndent(exportResponse{
-		Version:    2,
-		ExportedAt: now.Format(time.RFC3339),
-		Models:     exportModels,
-		Editions:   exportEditions,
-	}, "", "  ")
-	if err != nil {
-		s.internalError(w, err)
-		return
-	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Disposition", "attachment; filename=llm-rank-"+now.Format("2006-01-02")+".json")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(payload)
+	bw := bufio.NewWriter(w)
+	enc := json.NewEncoder(bw)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(exportResponse{
+		Version:    2,
+		ExportedAt: formatTimeRFC3339(now),
+		Models:     exportModels,
+		Editions:   exportEditions,
+	}); err == nil {
+		_ = bw.Flush()
+	}
 }

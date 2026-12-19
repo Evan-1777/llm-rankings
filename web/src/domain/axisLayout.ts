@@ -1,15 +1,17 @@
+import { fromTenths, toTenths } from "./ranking.ts";
+
 export interface AxisDomain {
   min: number;
   max: number;
 }
 
-export interface AxisTicks {
+interface AxisTicks {
   step: number;
   major: number[];
   minor: number[];
 }
 
-export interface AxisLayoutItem {
+interface AxisLayoutItem {
   slug: string;
   score: number;
   x: number;
@@ -20,7 +22,7 @@ export interface AxisLayoutItem {
   stackSize: number;
 }
 
-export interface AxisLayoutStack {
+interface AxisLayoutStack {
   key: number;
   score: number;
   x: number;
@@ -29,7 +31,7 @@ export interface AxisLayoutStack {
   topLane: number;
 }
 
-export interface OffscreenModel {
+interface OffscreenModel {
   slug: string;
   score: number;
 }
@@ -44,17 +46,17 @@ export interface HorizontalAxisLayout {
   innerWidth: number;
 }
 
-export interface AxisChipWidthResult {
+interface AxisChipWidthResult {
   width: number;
   truncated: boolean;
 }
 
-export interface AxisChipNameParts {
+interface AxisChipNameParts {
   head: string;
   tail: string;
 }
 
-export interface ChipCalloutBox {
+interface ChipCalloutBox {
   verticalSide: "above" | "below";
   anchorSide: "left" | "right";
   anchorX: number;
@@ -195,14 +197,6 @@ function toSteps(value: number, precision: number): number {
   return Math.round(value * precision + (value >= 0 ? 1e-9 : -1e-9));
 }
 
-function toTenths(value: number): number {
-  return toSteps(value, 10);
-}
-
-export function fromTenths(tenths: number): number {
-  return Math.round(tenths) / 10;
-}
-
 export function scoreToPixelX(
   score: number,
   viewMin: number,
@@ -309,14 +303,14 @@ export function pickAxisTicks(min: number, max: number, targetCount = 8): AxisTi
   return { step, major, minor };
 }
 
-export interface PercentageStackInput {
+interface PercentageStackInput {
   key: number;
   x: number;
   label: string;
   priority: number;
 }
 
-export interface StackPercentageItem {
+interface StackPercentageItem {
   key: number;
   x: number;
   labelX: number;
