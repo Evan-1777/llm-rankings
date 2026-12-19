@@ -147,7 +147,7 @@
 .viewSwitch {
   display: inline-flex;
   align-items: center;
-  border: 1px solid #cfc7ba;
+  border: 1px solid color-mix(in srgb, var(--ink) 16%, var(--rule));
   border-radius: 5px;
   background: var(--surface);
 }
@@ -192,7 +192,7 @@
 .billActions .exportBtn {
   min-height: 36px;
   padding-inline: 10px;
-  border-color: #cfc7ba;
+  border-color: color-mix(in srgb, var(--ink) 16%, var(--rule));
   border-radius: 5px;
   gap: 6px;
 }

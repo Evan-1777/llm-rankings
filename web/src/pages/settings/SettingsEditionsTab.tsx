@@ -122,7 +122,7 @@ export function SettingsEditionsTab({
                   <span className={styles.policyMeta}>
                     <span className={styles.policyRule}>{formatEditionPolicySummary(edition)}</span>
                     {edition.rankingNotes.trim() ? (
-                      <span className={styles.policyNote}>· 含榜单备注</span>
+                      <span className={styles.policyNote}>含榜单备注</span>
                     ) : null}
                   </span>
                 </div>

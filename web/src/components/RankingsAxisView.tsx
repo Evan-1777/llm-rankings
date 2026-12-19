@@ -918,13 +918,12 @@ export function RankingsAxisView({
             <Icon name="arrowLeft" size={13} />
             <span>全轴纵览</span>
           </button>
-          <div className={styles.axisStrip} role="tablist" aria-label="快速切换维度数轴">
+          <div className={styles.axisStrip} role="group" aria-label="快速切换维度数轴">
             {axes.map((axis) => (
               <button
                 key={axis.key}
                 type="button"
-                role="tab"
-                aria-selected={axis.key === focusedAxis.key}
+                aria-pressed={axis.key === focusedAxis.key}
                 className={`${styles.axisTab} ${axis.key === focusedAxis.key ? styles.axisTabActive : ""}`}
                 onClick={() => onFocusAxisChange(axis.key)}
               >

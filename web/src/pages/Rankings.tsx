@@ -644,7 +644,8 @@ export function Rankings() {
       : `${modelCount} 模型`;
 
   return (
-    <div className={`shell page-enter ${compareSlugs.length > 0 ? styles.pageWithBar : ""}`}>
+    <>
+      <div className={`shell page-enter ${compareSlugs.length > 0 ? styles.pageWithBar : ""}`}>
       <header className="edition-head">
         <div className={styles.titleRow}>
           <div className={styles.editionTitle}>
@@ -753,6 +754,7 @@ export function Rankings() {
       {content}
 
       {data && !error ? <LazyRankingNotes content={rankingNotes} className={styles.notes} /> : null}
+      </div>
 
       {compareSlugs.length > 0 && data ? (
         <div className={styles.compareBar} role="region" aria-label="对比选择">
@@ -843,6 +845,6 @@ export function Rankings() {
           />
         ) : null}
       </Suspense>
-    </div>
+    </>
   );
 }

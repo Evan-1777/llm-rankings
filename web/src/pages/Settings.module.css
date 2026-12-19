@@ -418,6 +418,14 @@
   white-space: nowrap;
 }
 
+@media (min-width: 761px) {
+  .policyNote::before {
+    content: "·";
+    margin-right: 6px;
+    color: var(--rule);
+  }
+}
+
 .weight {
   font-family: var(--font-editorial);
   font-size: 18px;

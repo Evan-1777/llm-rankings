@@ -708,8 +708,13 @@
   }
 
   .contextBar {
+    position: relative;
     padding: 10px 12px;
     gap: 10px;
+  }
+
+  .contextIdentity {
+    padding-right: 40px;
   }
 
   .contextActions {
@@ -717,9 +722,17 @@
   }
 
   .contextActionLink,
-  .contextActionBtn,
-  .contextUnlockBtn {
+  .contextActionBtn {
     min-height: 36px;
+  }
+
+  .contextUnlockBtn {
+    position: absolute;
+    top: 8px;
+    right: 10px;
+    min-width: 34px;
+    min-height: 34px;
+    justify-content: center;
   }
 
   .cardHead {
