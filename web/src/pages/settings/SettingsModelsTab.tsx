@@ -3,7 +3,6 @@ import type { ModelSummary } from "../../api/types";
 import { Button, IconButton } from "../../components/Button";
 import { Icon } from "../../components/Icons";
 import { EmptyState } from "../../components/States";
-import ui from "../../components/ui.module.css";
 import styles from "../Settings.module.css";
 
 interface SettingsModelsTabProps {
@@ -28,12 +27,12 @@ export function SettingsModelsTab({
     <section role="tabpanel" id="panel-models" aria-labelledby="tab-models" className={styles.panel}>
       <div className={styles.panelHead}>
         <div className={styles.panelIntro}>
-          <p className={ui.sectionLabel}>全局模型库</p>
-          <span className={ui.sectionMeta}>
-            {activeModels.length} 启用 / {archivedModels.length} 归档 · 隐藏与参评名单在工作台「本期模型」按期管理
+          <p className={styles.sectionLabel}>全局模型库</p>
+          <span className={styles.sectionMeta}>
+            {activeModels.length} 启用 · {archivedModels.length} 归档 · 隐藏与参评名单在工作台「本期模型」按期管理
           </span>
         </div>
-        <Button variant="primary" onClick={onNew}>
+        <Button variant="primary" className={styles.primaryBtn} onClick={onNew}>
           <Icon name="plus" size={14} />
           新增模型
         </Button>
@@ -64,7 +63,7 @@ export function SettingsModelsTab({
                 <span className={styles.nameLine}>
                   <span className={styles.itemName}>{model.name}</span>
                   {model.commentary?.trim() ? (
-                    <span className={`${styles.statusTag} ${styles.statusIdle}`}>
+                    <span className={`${styles.statusTag} ${model.commentaryPublic ? styles.statusNotePublic : styles.statusIdle}`}>
                       {model.commentaryPublic ? "公开评语" : "私密评语"}
                     </span>
                   ) : null}
@@ -74,16 +73,16 @@ export function SettingsModelsTab({
               <span className={styles.slug}>{model.slug}</span>
               <span className={styles.scoreCount}>{model.editionCount} 期</span>
               <div className={styles.rowActions}>
-                <IconButton label={`查看 ${model.name} 详情`} onClick={() => navigate(`/models/${model.slug}`)}>
+                <IconButton className={styles.iconAction} label={`查看 ${model.name} 详情`} onClick={() => navigate(`/models/${model.slug}`)}>
                   <Icon name="arrowRight" />
                 </IconButton>
-                <IconButton label={`编辑模型：${model.name}`} onClick={() => onEdit(model)}>
+                <IconButton className={styles.iconAction} label={`编辑模型：${model.name}`} onClick={() => onEdit(model)}>
                   <Icon name="edit" />
                 </IconButton>
-                <IconButton label={`归档模型：${model.name}`} onClick={() => onArchive(model)}>
+                <IconButton className={styles.iconAction} label={`归档模型：${model.name}`} onClick={() => onArchive(model)}>
                   <Icon name="archive" />
                 </IconButton>
-                <IconButton label={`删除模型：${model.name}`} danger onClick={() => onDelete(model)}>
+                <IconButton className={styles.iconAction} label={`删除模型：${model.name}`} danger onClick={() => onDelete(model)}>
                   <Icon name="trash" />
                 </IconButton>
               </div>
@@ -95,10 +94,10 @@ export function SettingsModelsTab({
       {archivedModels.length > 0 ? (
         <section className={styles.archiveSection} aria-label="已归档模型">
           <div className={styles.archiveHead}>
-            <p className={ui.sectionLabel}>已归档</p>
-            <span className={ui.sectionMeta}>{archivedModels.length} 个模型</span>
+            <p className={styles.sectionLabel}>已归档</p>
+            <span className={styles.sectionMeta}>{archivedModels.length} 个模型</span>
           </div>
-          <div className={styles.list}>
+          <div className={styles.archiveList}>
             {archivedModels.map((model) => (
               <div className={styles.archivedRow} key={model.slug}>
                 <div className={styles.nameBlock}>
@@ -110,10 +109,10 @@ export function SettingsModelsTab({
                 </div>
                 <span className={styles.slug}>{model.slug}</span>
                 <div className={styles.rowActions}>
-                  <IconButton label={`恢复模型：${model.name}`} onClick={() => onArchive(model)}>
+                  <IconButton className={styles.iconAction} label={`恢复模型：${model.name}`} onClick={() => onArchive(model)}>
                     <Icon name="restore" />
                   </IconButton>
-                  <IconButton label={`删除模型：${model.name}`} danger onClick={() => onDelete(model)}>
+                  <IconButton className={styles.iconAction} label={`删除模型：${model.name}`} danger onClick={() => onDelete(model)}>
                     <Icon name="trash" />
                   </IconButton>
                 </div>

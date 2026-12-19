@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import type { RankingDimension, RankingModel } from "../api/types";
 import {
@@ -11,7 +11,7 @@ import {
   splitAxisChipName,
 } from "../domain/axisLayout";
 import { buildRankingsAxes, type RankingsAxisSpec } from "../domain/rankingsAxis";
-import { formatDimension, formatScore } from "../domain/ranking";
+import { formatScore } from "../domain/ranking";
 import { rankLabel } from "../lib/format";
 import { formatDisplayScore, type BoardDisplays, type ScoreDisplayMode } from "../lib/scoreEmphasis";
 import axisStyles from "./AxisPlot.module.css";
@@ -43,19 +43,83 @@ interface RankingsAxisViewProps {
 
 const MIN_GAP_X = 8;
 const PAD_X = 72;
-const TOP_MARGIN = 28;
-const LANE_HEIGHT = 34;
-const TAG_HEIGHT = 28;
-const STEM_BASE_GAP = 14;
-const RULER_HEIGHT = 32;
+const TAG_HEIGHT = 27;
+const RULER_HEIGHT = 40;
+const LEADER_EPSILON = 1e-9;
+
+interface AxisDistribution {
+  min: number;
+  max: number;
+  span: number;
+  hasSpread: boolean;
+}
+
+function computeAxisDistribution(values: number[]): AxisDistribution | null {
+  if (values.length === 0) return null;
+  let min = values[0];
+  let max = values[0];
+  for (let i = 1; i < values.length; i++) {
+    const v = values[i];
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  const span = max - min;
+  return {
+    min,
+    max,
+    span,
+    hasSpread: span > LEADER_EPSILON,
+  };
+}
+
+function computeMicroTicks(
+  min: number,
+  max: number,
+  step: number,
+  major: number[],
+  minor: number[],
+): number[] {
+  if (!Number.isFinite(step) || step <= 0) return [];
+  const subStep = step >= 10 ? step / 10 : step >= 2 ? step / 4 : step / 5;
+  if (!Number.isFinite(subStep) || subStep <= 0) return [];
+  const countEstimate = (max - min) / subStep;
+  if (countEstimate > 120) return [];
+  const existing = [...major, ...minor];
+  const isDuplicate = (value: number) => existing.some((tick) => Math.abs(tick - value) < subStep * 0.2);
+  const start = Math.ceil(min / subStep) * subStep;
+  const result: number[] = [];
+  for (let v = start; v <= max + subStep * 1e-4; v += subStep) {
+    if (v >= min - 1e-6 && v <= max + 1e-6 && !isDuplicate(v)) {
+      result.push(Number(v.toFixed(4)));
+    }
+  }
+  return result;
+}
 
 function formatRangeNum(value: number, isPercentage: boolean): string {
   const text = value.toFixed(1);
   return isPercentage ? `${text}%` : text;
 }
 
+function formatSpanNum(value: number, isPercentage: boolean, precision = 10): string {
+  const digits = precision >= 100 && !isPercentage ? 2 : 1;
+  const text = value.toFixed(digits);
+  return isPercentage ? `${text}%` : text;
+}
+
+function formatChapterIndex(index: number): string {
+  return String(index).padStart(2, "0");
+}
+
+function axisValueLabel(value: number, isPercentage: boolean, precision: number): string {
+  const digits = precision >= 100 && !isPercentage ? 2 : 1;
+  const text = value.toFixed(digits);
+  return isPercentage ? `${text}%` : text;
+}
+
 interface AxisCardProps {
   axis: RankingsAxisSpec;
+  sectionIndex: number | null;
   displayMode: ScoreDisplayMode;
   isFocused: boolean;
   hoveredSlug: string | null;
@@ -69,6 +133,7 @@ interface AxisCardProps {
 
 function RankingsAxisCard({
   axis,
+  sectionIndex,
   displayMode,
   isFocused,
   hoveredSlug,
@@ -80,6 +145,10 @@ function RankingsAxisCard({
   onOpenDetail,
 }: AxisCardProps) {
   const [focusedSlug, setFocusedSlug] = useState<string | null>(null);
+  const isPrimary = axis.kind === "composite" || isFocused;
+  const topMargin = isPrimary ? 34 : 30;
+  const laneHeight = isPrimary ? 38 : 36;
+  const stemBaseGap = isPrimary ? 22 : 18;
 
   const coordsList = useMemo(
     () =>
@@ -88,6 +157,20 @@ function RankingsAxisCard({
         .filter((value) => value != null && Number.isFinite(value)),
     [axis.coordsBySlug, axis.order],
   );
+
+  const distribution = useMemo(() => computeAxisDistribution(coordsList), [coordsList]);
+
+  const leaderSlugs = useMemo(() => {
+    const set = new Set<string>();
+    if (!distribution || !distribution.hasSpread) return set;
+    for (const slug of axis.order) {
+      const coord = axis.coordsBySlug[slug];
+      if (coord != null && Math.abs(coord - distribution.max) <= LEADER_EPSILON) {
+        set.add(slug);
+      }
+    }
+    return set;
+  }, [axis.coordsBySlug, axis.order, distribution]);
 
   const {
     stageRef,
@@ -108,7 +191,7 @@ function RankingsAxisCard({
   } = useAxisViewport({
     initialWidth: 960,
     scoresList: coordsList,
-    effectiveBaselineMax: axis.effectiveBaselineMax,
+    effectiveBaselineMax: null,
     maxCap: axis.maxCap,
     padX: PAD_X,
     minBrushSpan: 0.35,
@@ -129,7 +212,7 @@ function RankingsAxisCard({
       const measured = measureAxisChipWidth({
         name: point.name,
         scoreText: point.displayLabel,
-        scorePad: 10,
+        scorePad: 12,
       });
       widths[slug] = measured.width;
       truncated[slug] = measured.truncated;
@@ -155,10 +238,15 @@ function RankingsAxisCard({
   );
 
   const ticks = useMemo(() => pickAxisTicks(viewDomain.min, viewDomain.max, 9), [viewDomain.max, viewDomain.min]);
-  const laneRows = Math.max(isFocused ? 3 : 2, layout.laneCount);
-  const axisY = TOP_MARGIN + laneRows * LANE_HEIGHT + STEM_BASE_GAP;
+  const microTicks = useMemo(
+    () => computeMicroTicks(viewDomain.min, viewDomain.max, ticks.step, ticks.major, ticks.minor),
+    [ticks.major, ticks.minor, ticks.step, viewDomain.max, viewDomain.min],
+  );
+
+  const laneRows = Math.max(isPrimary ? 3 : 2, layout.laneCount);
+  const axisY = topMargin + laneRows * laneHeight + stemBaseGap;
   const totalHeight = axisY + RULER_HEIGHT;
-  const tagTopForLane = (lane: number) => axisY - STEM_BASE_GAP - (lane + 1) * LANE_HEIGHT + 6;
+  const tagTopForLane = (lane: number) => axisY - stemBaseGap - (lane + 1) * laneHeight + 7;
 
   const activeCalloutSlug =
     hoveredSlug ?? focusedSlug ?? (lockedSlug != null && truncatedBySlug[lockedSlug] ? lockedSlug : null);
@@ -180,6 +268,14 @@ function RankingsAxisCard({
       })
     : null;
 
+  const activeCursorSlug = hoveredSlug ?? focusedSlug ?? lockedSlug;
+  const cursorItem = activeCursorSlug ? layout.items.find((item) => item.slug === activeCursorSlug) ?? null : null;
+  const cursorPoint = cursorItem ? axis.pointsBySlug[cursorItem.slug] ?? null : null;
+  const cursorX =
+    cursorPoint != null
+      ? scoreToPixelX(cursorPoint.coord, viewDomain.min, viewDomain.max, plotWidth, PAD_X)
+      : null;
+
   const focusMatchesCluster =
     denseCluster != null &&
     customDomain != null &&
@@ -187,28 +283,118 @@ function RankingsAxisCard({
     Math.abs(customDomain.max - denseCluster.max) < 0.05;
 
   const hasAnyFocus = lockedSlug != null || hoveredSlug != null;
-  const baselineX =
-    axis.effectiveBaselineMax != null &&
-    axis.effectiveBaselineMax >= viewDomain.min - 1e-9 &&
-    axis.effectiveBaselineMax <= viewDomain.max + 1e-9
-      ? scoreToPixelX(axis.effectiveBaselineMax, viewDomain.min, viewDomain.max, plotWidth, PAD_X)
-      : null;
+
+  const spanBounds = useMemo(() => {
+    if (!distribution || !distribution.hasSpread) return null;
+    if (distribution.max < viewDomain.min || distribution.min > viewDomain.max) return null;
+    const clampX = (value: number) =>
+      Math.max(PAD_X, Math.min(plotWidth - PAD_X, scoreToPixelX(value, viewDomain.min, viewDomain.max, plotWidth, PAD_X)));
+    return { x1: clampX(distribution.min), x2: clampX(distribution.max) };
+  }, [distribution, plotWidth, viewDomain.max, viewDomain.min]);
+
+  const { normalStacks, activeStacks } = useMemo(() => {
+    const normal: typeof layout.stacks = [];
+    const active: typeof layout.stacks = [];
+    for (const stack of layout.stacks) {
+      const isFocusedStack =
+        (lockedSlug != null && stack.slugs.includes(lockedSlug)) ||
+        (hoveredSlug != null && stack.slugs.includes(hoveredSlug));
+      if (isFocusedStack) {
+        active.push(stack);
+      } else {
+        normal.push(stack);
+      }
+    }
+    return { normalStacks: normal, activeStacks: active };
+  }, [hoveredSlug, layout.stacks, lockedSlug]);
+
+  const canScrollLeft = scrollViewport.left > 2;
+  const canScrollRight = scrollViewport.width > 0 && scrollViewport.left + scrollViewport.width < plotWidth - 2;
+
+  const renderStack = (stack: (typeof layout.stacks)[number], isFocusedStack: boolean) => {
+    const topY = tagTopForLane(stack.topLane) + TAG_HEIGHT / 2;
+    const isLeaderStack = stack.slugs.some((slug) => leaderSlugs.has(slug));
+    const isMultiStack = stack.slugs.length >= 2;
+    const dimmed = hasAnyFocus && !isFocusedStack;
+    const strokeColor = isFocusedStack
+      ? "var(--signal)"
+      : isLeaderStack
+        ? "var(--vermilion)"
+        : "var(--ink-3)";
+    const strokeOpacity = isFocusedStack ? 1 : isLeaderStack ? 0.8 : isMultiStack ? 0.65 : 0.45;
+    const strokeWidth = isFocusedStack ? 1.6 : isLeaderStack ? 1.3 : 1;
+    const diamondRadius = isFocusedStack ? 5.6 : isLeaderStack ? 5 : 4.2;
+    const diamondFill = isFocusedStack
+      ? "var(--signal)"
+      : isLeaderStack
+        ? "var(--vermilion)"
+        : "var(--ink)";
+
+    return (
+      <g key={stack.key} opacity={dimmed ? 0.18 : 1}>
+        <line
+          x1={stack.x}
+          y1={topY}
+          x2={stack.x}
+          y2={axisY}
+          stroke={strokeColor}
+          strokeOpacity={strokeOpacity}
+          strokeWidth={strokeWidth}
+        />
+        <path
+          d={`M ${stack.x} ${axisY - diamondRadius} l ${diamondRadius} ${diamondRadius} -${diamondRadius} ${diamondRadius} -${diamondRadius} -${diamondRadius} Z`}
+          fill={diamondFill}
+          stroke={isPrimary ? "var(--surface)" : "var(--paper)"}
+          strokeWidth="1.8"
+        />
+      </g>
+    );
+  };
 
   return (
     <article
-      className={`${styles.axisCard} ${isFocused ? styles.axisCardFocused : ""}`}
+      className={[
+        styles.axisCard,
+        isPrimary ? styles.axisCardPrimary : styles.axisCardSecondary,
+        isFocused ? styles.axisCardFocused : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       aria-label={`${axis.title} 水平数轴`}
     >
       <header className={styles.cardHead}>
-        <div className={styles.cardIdentity}>
-          {axis.groupColor ? (
-            <span className={styles.groupSwatch} style={{ background: axis.groupColor }} aria-hidden="true" />
-          ) : null}
-          <h3 className={styles.cardTitle}>{axis.title}</h3>
-          {axis.subtitle ? <span className={styles.cardSub}>{axis.subtitle}</span> : null}
-          {axis.weightZero ? <span className={styles.zeroBadge}>不计分</span> : null}
-          {axis.effectiveBaselineMax != null ? (
-            <span className={styles.cardSub}>基准 {formatDimension(axis.effectiveBaselineMax)}</span>
+        <div className={styles.cardTitleGroup}>
+          <div className={styles.cardIdentity}>
+            {isPrimary ? (
+              <span className={styles.primaryDiamond} aria-hidden="true" />
+            ) : sectionIndex != null ? (
+              <span className={styles.sectionIndex} aria-hidden="true">
+                {formatChapterIndex(sectionIndex)}
+              </span>
+            ) : null}
+            {axis.groupColor ? (
+              <span
+                className={styles.groupSwatch}
+                style={{ background: axis.groupColor }}
+                aria-hidden="true"
+              />
+            ) : null}
+            <h3 className={`${styles.cardTitle} ${isPrimary ? styles.cardTitlePrimary : ""}`}>{axis.title}</h3>
+            {axis.weightZero ? <span className={styles.zeroBadge}>不计分</span> : null}
+          </div>
+
+          {distribution && distribution.hasSpread ? (
+            <div className={styles.cardSummary}>
+              {isPrimary ? (
+                <>
+                  <span>最高 {axisValueLabel(distribution.max, axis.isPercentage, axis.precision)}</span>
+                  <span>最低 {axisValueLabel(distribution.min, axis.isPercentage, axis.precision)}</span>
+                  <span>跨度 {formatSpanNum(distribution.span, axis.isPercentage, axis.precision)}</span>
+                </>
+              ) : (
+                <span>跨度 {formatSpanNum(distribution.span, axis.isPercentage, axis.precision)}</span>
+              )}
+            </div>
           ) : null}
         </div>
 
@@ -245,8 +431,9 @@ function RankingsAxisCard({
         <div className={styles.cardControls}>
           <span className={styles.rangeBadge}>
             {formatRangeNum(viewDomain.min, axis.isPercentage)} – {formatRangeNum(viewDomain.max, axis.isPercentage)}
+            {zoomRatio > 1.05 ? <span className={styles.zoomText}> · {zoomRatio.toFixed(1)}×</span> : null}
           </span>
-          <span className={styles.zoomBadge}>{zoomRatio.toFixed(1)}×</span>
+          <span className={styles.controlDivider} aria-hidden="true" />
           <div className={styles.iconGroup}>
             <button
               type="button"
@@ -273,6 +460,7 @@ function RankingsAxisCard({
                 type="button"
                 className={`${styles.toolBtn} ${focusMatchesCluster ? styles.toolBtnActive : ""}`}
                 aria-label={`聚焦 ${axis.title} 密集区`}
+                aria-pressed={focusMatchesCluster}
                 title="聚焦密集区"
                 onClick={() => setCustomDomain(clampAxisDomain(denseCluster.min, denseCluster.max, axis.maxCap, 100))}
               >
@@ -313,217 +501,269 @@ function RankingsAxisCard({
         </div>
       </header>
 
-      <div
-        ref={scrollRef}
-        className={axisStyles.canvasScroll}
-        onScroll={handleScroll}
-      >
-        <div ref={stageRef} className={axisStyles.plotStage} style={{ height: totalHeight }}>
-          <svg
-            className={axisStyles.svgLayer}
-            width={plotWidth}
-            height={totalHeight}
-            viewBox={`0 0 ${plotWidth} ${totalHeight}`}
+      <div className={styles.canvasShell}>
+        {canScrollLeft ? (
+          <span
+            className={`${styles.scrollEdge} ${styles.scrollEdgeLeft}`}
+            style={{ top: Math.max(12, axisY - 14) }}
             aria-hidden="true"
           >
-            {baselineX != null ? (
-              <line
-                x1={baselineX}
-                y1={10}
-                x2={baselineX}
-                y2={axisY}
-                stroke="#6b665a"
-                strokeWidth="1"
-                strokeDasharray="4 3"
-              />
-            ) : null}
-
-            {/* Pure vertical stems (strictly x1 === x2) */}
-            {layout.stacks.map((stack) => {
-              const topY = tagTopForLane(stack.topLane) + TAG_HEIGHT / 2;
-              const isFocusedStack =
-                (lockedSlug != null && stack.slugs.includes(lockedSlug)) ||
-                (hoveredSlug != null && stack.slugs.includes(hoveredSlug));
-              const dimmed = hasAnyFocus && !isFocusedStack;
-              return (
-                <g key={stack.key} opacity={dimmed ? 0.25 : 1}>
-                  <line
-                    x1={stack.x}
-                    y1={topY}
-                    x2={stack.x}
-                    y2={axisY}
-                    stroke={isFocusedStack ? "#b92a20" : "#6b665a"}
-                    strokeWidth={isFocusedStack ? 1.8 : 1.1}
-                  />
-                  <rect
-                    x={stack.x - 2.5}
-                    y={axisY - 2.5}
-                    width={5}
-                    height={5}
-                    fill={isFocusedStack ? "#b92a20" : "#14130f"}
-                  />
-                </g>
-              );
-            })}
-
-            {/* Axis ruler line & adaptive ticks */}
-            <line x1={PAD_X} y1={axisY} x2={plotWidth - PAD_X} y2={axisY} stroke="#14130f" strokeWidth="1.4" />
-            {ticks.minor.map((value) => {
-              const tx = scoreToPixelX(value, viewDomain.min, viewDomain.max, plotWidth, PAD_X);
-              return (
-                <line key={`min-${value}`} x1={tx} y1={axisY} x2={tx} y2={axisY + 5} stroke="#6b665a" strokeWidth="1" />
-              );
-            })}
-            {ticks.major.map((value) => {
-              const tx = scoreToPixelX(value, viewDomain.min, viewDomain.max, plotWidth, PAD_X);
-              return (
-                <g key={`maj-${value}`}>
-                  <line x1={tx} y1={axisY} x2={tx} y2={axisY + 8} stroke="#14130f" strokeWidth="1.2" />
-                  <text
-                    x={tx}
-                    y={axisY + 22}
-                    textAnchor="middle"
-                    fill="#3f3b33"
-                    fontSize="10.5"
-                    fontFamily="var(--font-mono)"
-                  >
-                    {formatTick(value, ticks.step, axis.isPercentage)}
-                  </text>
-                </g>
-              );
-            })}
-          </svg>
-
-          {/* Mouse brush-select zoom overlay on ruler */}
-          <div
-            className={styles.rulerOverlay}
-            onPointerDown={startBrush}
+            <Icon name="arrowLeft" size={12} />
+          </span>
+        ) : null}
+        {canScrollRight ? (
+          <span
+            className={`${styles.scrollEdge} ${styles.scrollEdgeRight}`}
+            style={{ top: Math.max(12, axisY - 14) }}
+            aria-hidden="true"
           >
-            {brush?.active ? (
-              <div
-                className={axisStyles.brushBox}
-                style={{
-                  left: Math.min(brush.startX, brush.endX),
-                  width: Math.max(2, Math.abs(brush.endX - brush.startX)),
-                }}
-              >
-                <span className={axisStyles.brushLabel}>
-                  {formatRangeNum(
-                    pixelXToScore(Math.min(brush.startX, brush.endX), viewDomain.min, viewDomain.max, plotWidth, PAD_X),
-                    axis.isPercentage,
-                  )}
-                  {" – "}
-                  {formatRangeNum(
-                    pixelXToScore(Math.max(brush.startX, brush.endX), viewDomain.min, viewDomain.max, plotWidth, PAD_X),
-                    axis.isPercentage,
-                  )}
-                </span>
-              </div>
-            ) : null}
-          </div>
+            <Icon name="arrowRight" size={12} />
+          </span>
+        ) : null}
+        <div
+          ref={scrollRef}
+          className={`${axisStyles.canvasScroll} ${styles.axisScroll}`}
+          onScroll={handleScroll}
+        >
+          <div ref={stageRef} className={axisStyles.plotStage} style={{ height: totalHeight }}>
+            <svg
+              className={axisStyles.svgLayer}
+              width={plotWidth}
+              height={totalHeight}
+              viewBox={`0 0 ${plotWidth} ${totalHeight}`}
+              aria-hidden="true"
+            >
+              {/* Restrained major vertical guide rules */}
+              {ticks.major.map((value) => {
+                const tx = scoreToPixelX(value, viewDomain.min, viewDomain.max, plotWidth, PAD_X);
+                return (
+                  <line
+                    key={`grid-${value}`}
+                    x1={tx}
+                    y1={isPrimary ? 10 : 12}
+                    x2={tx}
+                    y2={axisY}
+                    stroke="var(--rule)"
+                    strokeOpacity={isPrimary ? 0.52 : 0.36}
+                    strokeWidth="1"
+                  />
+                );
+              })}
 
-          {/* Model node chips */}
-          <div className={axisStyles.nodeLayer}>
-            {layout.items.length === 0 ? (
-              <div className={styles.emptyAxis}>该坐标范围内暂无已评分模型</div>
-            ) : null}
+              {/* Ruler base track & sample distribution overlay */}
+              <line
+                x1={PAD_X}
+                y1={axisY}
+                x2={plotWidth - PAD_X}
+                y2={axisY}
+                stroke="var(--rule)"
+                strokeWidth="1.2"
+              />
+              {spanBounds && spanBounds.x2 > spanBounds.x1 ? (
+                <line
+                  x1={spanBounds.x1}
+                  y1={axisY}
+                  x2={spanBounds.x2}
+                  y2={axisY}
+                  stroke="var(--ink)"
+                  strokeWidth={isPrimary ? 2 : 1.6}
+                />
+              ) : null}
 
-            {layout.items.map((item) => {
-              const point = axis.pointsBySlug[item.slug];
-              if (!point) return null;
-              const isLocked = lockedSlug === item.slug;
-              const isHovered = hoveredSlug === item.slug;
-              const isHighlighted = isLocked || isHovered;
-              const isDimmed = hasAnyFocus && !isHighlighted;
-              const low = point.tone?.direction === "low";
-              const scoreStyle: CSSProperties | undefined =
-                point.tone == null
-                  ? undefined
-                  : ({
-                      "--tone-bg": low ? "var(--score-low)" : "var(--score-high)",
-                      "--tone-mix": `${Math.round(point.tone.strength * 100)}%`,
-                      "--tone-rule": low ? "var(--score-low-rule)" : "var(--score-high-rule)",
-                    } as CSSProperties);
+              {/* Caliper ticks: micro, minor, and major */}
+              {microTicks.map((value) => {
+                const tx = scoreToPixelX(value, viewDomain.min, viewDomain.max, plotWidth, PAD_X);
+                return (
+                  <line
+                    key={`mic-${value}`}
+                    x1={tx}
+                    y1={axisY}
+                    x2={tx}
+                    y2={axisY + 3.5}
+                    stroke="var(--rule)"
+                    strokeWidth="1"
+                  />
+                );
+              })}
+              {ticks.minor.map((value) => {
+                const tx = scoreToPixelX(value, viewDomain.min, viewDomain.max, plotWidth, PAD_X);
+                return (
+                  <line
+                    key={`min-${value}`}
+                    x1={tx}
+                    y1={axisY}
+                    x2={tx}
+                    y2={axisY + 6}
+                    stroke="var(--ink-3)"
+                    strokeOpacity="0.72"
+                    strokeWidth="1"
+                  />
+                );
+              })}
+              {ticks.major.map((value) => {
+                const tx = scoreToPixelX(value, viewDomain.min, viewDomain.max, plotWidth, PAD_X);
+                return (
+                  <g key={`maj-${value}`}>
+                    <line x1={tx} y1={axisY} x2={tx} y2={axisY + 10} stroke="var(--ink)" strokeWidth="1.2" />
+                    <text
+                      x={tx}
+                      y={axisY + 25}
+                      textAnchor="middle"
+                      fill="var(--ink-2)"
+                      fontSize="11"
+                      fontFamily="var(--font-mono)"
+                    >
+                      {formatTick(value, ticks.step, axis.isPercentage)}
+                    </text>
+                  </g>
+                );
+              })}
 
-              return (
-                <button
-                  key={item.slug}
-                  type="button"
-                  data-axis-slug={item.slug}
-                  aria-pressed={isLocked}
-                  aria-label={`${point.name}，${axis.title} ${point.displayLabel}`}
-                  className={[
-                    styles.nodeChip,
-                    isLocked ? styles.nodeLocked : "",
-                    isHovered && !isLocked ? styles.nodeHovered : "",
-                    isDimmed ? axisStyles.nodeDimmed : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
+              {/* Pure vertical stems: normal first, focused on top */}
+              {normalStacks.map((stack) => renderStack(stack, false))}
+              {activeStacks.map((stack) => renderStack(stack, true))}
+            </svg>
+
+            {/* Mouse brush-select zoom overlay on ruler */}
+            <div className={styles.rulerOverlay} onPointerDown={startBrush}>
+              {brush?.active ? (
+                <div
+                  className={axisStyles.brushBox}
                   style={{
-                    left: item.left,
-                    top: tagTopForLane(item.lane),
-                    width: item.width,
+                    left: Math.min(brush.startX, brush.endX),
+                    width: Math.max(2, Math.abs(brush.endX - brush.startX)),
                   }}
-                  onMouseEnter={() => onHoverSlug(item.slug)}
-                  onMouseLeave={() => onHoverSlug(hoveredSlug === item.slug ? null : hoveredSlug)}
-                  onFocus={(event) => {
-                    if (event.currentTarget.matches(":focus-visible")) {
-                      setFocusedSlug(item.slug);
-                    }
-                  }}
-                  onBlur={() => setFocusedSlug((curr) => (curr === item.slug ? null : curr))}
-                  onClick={() => onToggleLock(item.slug)}
                 >
-                  <span className={axisStyles.nodeName}>
-                    {truncatedBySlug[item.slug] ? (
-                      (() => {
-                        const parts = splitAxisChipName(point.name);
-                        return parts.tail ? (
-                          <>
-                            <span className={axisStyles.nodeNameHead}>{parts.head}</span>
-                            <span className={axisStyles.nodeNameTail}>{parts.tail}</span>
-                          </>
-                        ) : (
-                          <span className={axisStyles.nodeNameFull}>{point.name}</span>
-                        );
-                      })()
-                    ) : (
-                      <span className={axisStyles.nodeNameFull}>{point.name}</span>
+                  <span className={axisStyles.brushLabel}>
+                    {formatRangeNum(
+                      pixelXToScore(Math.min(brush.startX, brush.endX), viewDomain.min, viewDomain.max, plotWidth, PAD_X),
+                      axis.isPercentage,
+                    )}
+                    {" – "}
+                    {formatRangeNum(
+                      pixelXToScore(Math.max(brush.startX, brush.endX), viewDomain.min, viewDomain.max, plotWidth, PAD_X),
+                      axis.isPercentage,
                     )}
                   </span>
-                  <span
-                    className={`${styles.nodeScore} ${point.tone ? styles.nodeScoreTone : ""}`}
-                    style={scoreStyle}
-                  >
-                    {point.displayLabel}
-                  </span>
-                </button>
-              );
-            })}
+                </div>
+              ) : null}
+            </div>
 
-            {calloutLayoutItem && calloutPoint && calloutBox ? (
+            {/* Active vernier cursor readout on ruler */}
+            {cursorPoint && cursorX != null ? (
               <div
-                className={`${axisStyles.nodeCallout} ${lockedSlug === calloutLayoutItem.slug ? styles.nodeCalloutLocked : ""}`}
+                className={styles.cursorReadout}
                 style={{
-                  ...(calloutBox.anchorSide === "left"
-                    ? { left: calloutBox.anchorX }
-                    : { right: Math.max(8, plotWidth - calloutBox.anchorX) }),
-                  top: calloutBox.anchorY,
-                  transform: calloutBox.verticalSide === "above" ? "translateY(-100%)" : undefined,
-                  maxWidth: calloutBox.maxWidth,
+                  left: Math.max(PAD_X - 24, Math.min(plotWidth - PAD_X + 24, cursorX)),
+                  top: axisY + 9,
                 }}
+                aria-hidden="true"
               >
-                <span className={axisStyles.nodeCalloutName}>{calloutPoint.name}</span>
-                <span className={axisStyles.nodeCalloutScore}>{calloutPoint.displayLabel}</span>
+                {cursorPoint.displayLabel}
               </div>
             ) : null}
+
+            {/* Model node chips */}
+            <div className={axisStyles.nodeLayer}>
+              {layout.items.length === 0 ? (
+                <div className={styles.emptyAxis}>该坐标范围内暂无已评分模型</div>
+              ) : null}
+
+              {layout.items.map((item) => {
+                const point = axis.pointsBySlug[item.slug];
+                if (!point) return null;
+                const isLocked = lockedSlug === item.slug;
+                const isHovered = hoveredSlug === item.slug;
+                const isLeader = leaderSlugs.has(item.slug);
+                const isHighlighted = isLocked || isHovered;
+                const isDimmed = hasAnyFocus && !isHighlighted;
+
+                return (
+                  <button
+                    key={item.slug}
+                    type="button"
+                    data-axis-slug={item.slug}
+                    aria-pressed={isLocked}
+                    aria-label={`${point.name}，${axis.title} ${point.displayLabel}`}
+                    className={[
+                      styles.nodeChip,
+                      isPrimary ? styles.nodeChipPrimary : "",
+                      isLeader ? styles.nodeLeader : "",
+                      isLocked ? styles.nodeLocked : "",
+                      isHovered && !isLocked ? styles.nodeHovered : "",
+                      isDimmed ? axisStyles.nodeDimmed : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                    style={{
+                      left: item.left,
+                      top: tagTopForLane(item.lane),
+                      width: item.width,
+                    }}
+                    onMouseEnter={() => onHoverSlug(item.slug)}
+                    onMouseLeave={() => onHoverSlug(hoveredSlug === item.slug ? null : hoveredSlug)}
+                    onFocus={(event) => {
+                      if (event.currentTarget.matches(":focus-visible")) {
+                        setFocusedSlug(item.slug);
+                      }
+                    }}
+                    onBlur={() => setFocusedSlug((curr) => (curr === item.slug ? null : curr))}
+                    onClick={() => onToggleLock(item.slug)}
+                  >
+                    <span className={axisStyles.nodeName}>
+                      {truncatedBySlug[item.slug] ? (
+                        (() => {
+                          const parts = splitAxisChipName(point.name);
+                          return parts.tail ? (
+                            <>
+                              <span className={axisStyles.nodeNameHead}>{parts.head}</span>
+                              <span className={axisStyles.nodeNameTail}>{parts.tail}</span>
+                            </>
+                          ) : (
+                            <span className={axisStyles.nodeNameFull}>{point.name}</span>
+                          );
+                        })()
+                      ) : (
+                        <span className={axisStyles.nodeNameFull}>{point.name}</span>
+                      )}
+                    </span>
+                    <span
+                      className={[
+                        styles.nodeScore,
+                        isLeader && !isLocked ? styles.nodeScoreLeader : styles.nodeScoreNeutral,
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
+                    >
+                      {point.displayLabel}
+                    </span>
+                  </button>
+                );
+              })}
+
+              {calloutLayoutItem && calloutPoint && calloutBox ? (
+                <div
+                  className={`${axisStyles.nodeCallout} ${lockedSlug === calloutLayoutItem.slug ? styles.nodeCalloutLocked : ""}`}
+                  style={{
+                    ...(calloutBox.anchorSide === "left"
+                      ? { left: calloutBox.anchorX }
+                      : { right: Math.max(8, plotWidth - calloutBox.anchorX) }),
+                    top: calloutBox.anchorY,
+                    transform: calloutBox.verticalSide === "above" ? "translateY(-100%)" : undefined,
+                    maxWidth: calloutBox.maxWidth,
+                  }}
+                >
+                  <span className={axisStyles.nodeCalloutName}>{calloutPoint.name}</span>
+                  <span className={axisStyles.nodeCalloutScore}>{calloutPoint.displayLabel}</span>
+                </div>
+              ) : null}
+            </div>
           </div>
         </div>
       </div>
 
       {layout.offscreenLeft.length > 0 || layout.offscreenRight.length > 0 ? (
-        <div className={axisStyles.edgePillRow}>
+        <div className={`${axisStyles.edgePillRow} ${styles.edgeRow}`}>
           <div>
             {layout.offscreenLeft.length > 0 ? (
               <button type="button" className={styles.edgePill} onClick={() => setCustomDomain(null)}>
@@ -547,7 +787,7 @@ function RankingsAxisCard({
         <footer className={styles.offAxisStrip}>
           {axis.skippedModels.length > 0 ? (
             <div className={styles.offAxisGroup}>
-              <span className={styles.offAxisLabel}>Skip ({axis.skippedModels.length})</span>
+              <span className={styles.offAxisLabel}>Skip {axis.skippedModels.length}</span>
               <div className={styles.offAxisPills}>
                 {axis.skippedModels.map((model) => {
                   const isLocked = lockedSlug === model.slug;
@@ -575,7 +815,7 @@ function RankingsAxisCard({
 
           {axis.unratedModels.length > 0 ? (
             <div className={styles.offAxisGroup}>
-              <span className={styles.offAxisLabel}>未评分 ({axis.unratedModels.length})</span>
+              <span className={styles.offAxisLabel}>未评分 {axis.unratedModels.length}</span>
               <div className={styles.offAxisPills}>
                 {axis.unratedModels.map((model) => {
                   const isLocked = lockedSlug === model.slug;
@@ -768,10 +1008,11 @@ export function RankingsAxisView({
       ) : null}
 
       <div className={styles.cards}>
-        {visibleAxes.map((axis) => (
+        {visibleAxes.map((axis, idx) => (
           <RankingsAxisCard
             key={axis.key}
             axis={axis}
+            sectionIndex={axis.kind === "composite" ? null : focusedAxis ? axes.findIndex((a) => a.key === axis.key) : idx}
             displayMode={displayMode}
             isFocused={focusedAxis?.key === axis.key}
             hoveredSlug={hoveredSlug}

@@ -5,8 +5,7 @@ import ui from "./ui.module.css";
 
 export function PageLoading({ label = "正在加载" }: { label?: string }) {
   return (
-    <div className={ui.loading} aria-busy="true" role="status">
-      <span className="sr-only">{label}</span>
+    <div className={ui.loading} aria-busy="true" role="status" aria-label={label}>
       <div className={ui.skeletonTitle} />
       <div className={ui.skeletonRows}>
         {Array.from({ length: 5 }, (_, index) => (

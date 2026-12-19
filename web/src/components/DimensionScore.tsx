@@ -10,13 +10,15 @@ interface DimensionScoreProps {
   /** Display range for the tone and the percentage modes; null means none. */
   range?: ScoreRange | null;
   max?: number;
+  /** Render the formatted value without low/high tinting when position or bars already encode rank. */
+  plain?: boolean;
   className?: string;
 }
 
-/** One read-only dimension value with the shared score percentage format and the red-blue tone background. */
-export function DimensionScore({ value, range, max, className }: DimensionScoreProps) {
+/** One read-only dimension value with the shared score percentage format and optional tone background. */
+export function DimensionScore({ value, range, max, plain = false, className }: DimensionScoreProps) {
   const { dimensionScoreEmphasis, scorePercentageMode, scorePercentageMaxMode } = useDisplayPreferences();
-  const tone = dimensionScoreEmphasis ? scoreEmphasisTone(value, range) : null;
+  const tone = !plain && dimensionScoreEmphasis ? scoreEmphasisTone(value, range) : null;
   const displayMode = useMemo(
     () => ({ percentage: scorePercentageMode, maxShare: scorePercentageMaxMode }),
     [scorePercentageMode, scorePercentageMaxMode],

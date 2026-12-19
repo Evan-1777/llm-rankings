@@ -426,7 +426,7 @@ export function Workbench() {
                   </td>
                   {!editing ? (
                     <td className={`${styles.td} ${styles.actionCell}`}>
-                      <Button compact onClick={() => setScoreTarget(model)}>
+                      <Button compact className={styles.rowActionBtn} onClick={() => setScoreTarget(model)}>
                         <Icon name={model.score != null ? "edit" : "plus"} size={13} />
                         {model.score != null ? "编辑评分" : "添加评分"}
                       </Button>
@@ -448,17 +448,28 @@ export function Workbench() {
   return (
     <>
       <div className={`shell page-enter ${editing ? styles.pageWithBar : ""}`}>
-      <PageHeading kicker={monthKicker(session.now, "工作台")} title="评分工作台">
-        <div className={ui.stats}>
-          <div className={ui.statsTop}>
-            <span>{models.length} 个模型</span>
-            <span>
-              权重合计 <strong className={ui.statStrong}>{data?.totalWeight ?? 0}</strong>
-            </span>
+      <PageHeading
+        kicker={monthKicker(session.now, "工作台")}
+        title="评分工作台"
+        className={styles.pageHead}
+        titleClassName={styles.title}
+      >
+        <div className="masthead-ledger" aria-label="工作台数据概览">
+          <div>
+            <span>模型</span>
+            <strong>{models.length}</strong>
           </div>
-          <div className={ui.statsBottom}>
-            <span>{scored} 已评分</span>
-            <span>{dimensions.length} 个维度</span>
+          <div>
+            <span>已评分</span>
+            <strong>{scored}</strong>
+          </div>
+          <div>
+            <span>权重合计</span>
+            <strong>{data?.totalWeight ?? 0}</strong>
+          </div>
+          <div>
+            <span>维度</span>
+            <strong>{dimensions.length}</strong>
           </div>
         </div>
       </PageHeading>
@@ -553,7 +564,7 @@ export function Workbench() {
       </div>
 
       {editing ? (
-        <div className={ui.editBar} role="region" aria-label="快捷编辑操作">
+        <div className={styles.editBar} role="region" aria-label="快捷编辑操作">
           <div className={`shell ${styles.editBarInner}`}>
             <div className={styles.editStatus} aria-live="polite">
               <span className={styles.editCount}>{plan.changes.length} 项改动待保存</span>

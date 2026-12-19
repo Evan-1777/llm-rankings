@@ -1,6 +1,6 @@
 .meta {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.6;
   letter-spacing: 0.04em;
   color: var(--ink-3);
@@ -82,9 +82,8 @@
   display: block;
   margin-top: 3px;
   font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  font-size: 12px;
+  letter-spacing: 0.01em;
   color: var(--ink-3);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -117,7 +116,7 @@
 
 .foot {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.03em;
   color: var(--ink-3);
 }

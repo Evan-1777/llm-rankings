@@ -1,0 +1,207 @@
+[data-surface="public"] {
+  --paper: #faf7ef;
+  --surface: #fffdf7;
+  --hover: #efebe2;
+  --ink: #211f1a;
+  --ink-2: #443f37;
+  --ink-3: #6b655c;
+  --rule: #ded8ca;
+  --signal: #ad3d22;
+  --vermilion: #d45c39;
+  --stock: url("./paper.svg");
+  --font-mono: var(--font-sans);
+  --header-h: 64px;
+  --score-low: #c99984;
+  --score-low-rule: #74412e;
+  --score-high: #84a8b3;
+  --score-high-rule: #214c59;
+  --signal-soft: rgba(181, 69, 46, 0.08);
+  --font-editorial: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", serif;
+  min-height: 100vh;
+  background: var(--paper) var(--stock);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.edition-head {
+  display: grid;
+  grid-template-areas: "title print" "stats print";
+  grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr);
+  grid-template-rows: 1fr auto;
+  gap: 14px 24px;
+  padding: 20px 0 12px;
+}
+
+.edition-head h1 {
+  grid-area: title;
+  align-self: end;
+  font-family: var(--font-editorial);
+  font-size: clamp(32px, 4.4vw, 68px);
+  line-height: 1.12;
+  letter-spacing: -.04em;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.edition-meta {
+  grid-area: stats;
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-bottom: 16px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.edition-meta span + span::before {
+  content: "/";
+  color: var(--vermilion);
+  margin-right: 14px;
+}
+
+.edition-print {
+  grid-area: print;
+  align-self: center;
+  justify-self: end;
+  width: min(100%, 550px);
+  pointer-events: none;
+  mix-blend-mode: multiply;
+}
+
+.edition-print svg {
+  display: block;
+  width: 100%;
+}
+
+.edition-print svg:last-child {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .edition-head {
+    grid-template-columns: minmax(0, 1fr) min(24%, 152px);
+    padding: 12px 0 8px;
+    gap: 4px 0;
+  }
+
+  .edition-head h1 {
+    font-size: clamp(22px, 7vw, 36px);
+    line-height: 1.18;
+    text-wrap: balance;
+  }
+
+  .edition-meta {
+    padding: 0 0 6px;
+    gap: 8px;
+    font-size: 12px;
+  }
+
+  .edition-meta span + span::before {
+    margin-right: 8px;
+  }
+
+  .edition-print svg:first-child {
+    display: none;
+  }
+
+  .edition-print svg:last-child {
+    display: block;
+  }
+}
+
+@media (forced-colors: active), print {
+  [data-surface="public"] {
+    --stock: none;
+  }
+}
+
+[data-surface="public"] .shell {
+  width: min(calc(100% - clamp(32px, 8vw, 128px)), var(--shell));
+}
+
+[data-surface="public"] :is(button, select, summary) {
+  transition: color 140ms var(--ease), border-color 140ms var(--ease), background-color 140ms var(--ease);
+}
+
+[data-surface="public"] select {
+  border-radius: 4px;
+}
+
+[data-surface="public"] .masthead-ledger {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(76px, auto));
+  border-top: 2px solid var(--ink);
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface);
+}
+
+[data-surface="public"] .masthead-ledger > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 18px 11px;
+  border-left: 1px solid var(--rule);
+}
+
+[data-surface="public"] .masthead-ledger > div:first-child {
+  border-left: 0;
+}
+
+[data-surface="public"] .masthead-ledger span {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+[data-surface="public"] .masthead-ledger strong {
+  font-family: var(--font-editorial);
+  font-size: 22px;
+  line-height: 1;
+  font-weight: 600;
+  font-variant-numeric: lining-nums tabular-nums;
+  color: var(--ink);
+}
+
+@media (max-width: 980px) {
+  [data-surface="public"] .masthead-ledger {
+    width: fit-content;
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 760px) {
+  [data-surface="public"] .masthead-ledger {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  [data-surface="public"] .masthead-ledger > div {
+    padding: 10px 10px 11px;
+  }
+
+  [data-surface="public"] .masthead-ledger strong {
+    font-size: 19px;
+  }
+}
+
+[data-surface="public"] button:active:not(:disabled) {
+  opacity: .75;
+}
+
+[data-surface="public"] :focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-surface="public"] *,
+  [data-surface="public"] *::before,
+  [data-surface="public"] *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -36,6 +36,15 @@ export class ApiError extends Error {
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
+  if (import.meta.env.DEV && "__A_CODE_DEMO_CONFIG__" in window) {
+    // Let StrictMode cancel its first effect before the preview proxy sees a request.
+    await Promise.resolve();
+    init.signal?.throwIfAborted();
+    // Native mocks match paths only, not edition query parameters.
+    if (new URL(path, location.origin).searchParams.get("edition") === "previous") {
+      path = path.replace("/api/", "/api/previous/");
+    }
+  }
   if (init.body != null) headers.set("Content-Type", "application/json");
   const response = await fetch(path, {
     credentials: "same-origin",

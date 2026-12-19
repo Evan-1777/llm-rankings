@@ -10,7 +10,6 @@ import { ModelDialog } from "../components/ModelDialog";
 import { PageHeading } from "../components/PageHeading";
 import { ErrorState, PageLoading } from "../components/States";
 import { useToast } from "../components/Toast";
-import ui from "../components/ui.module.css";
 import { boardColumns } from "../domain/ranking";
 import { useAsyncData } from "../hooks/useAsyncData";
 import { useOrderDrag, type OrderDragScope } from "../hooks/useOrderDrag";
@@ -383,17 +382,36 @@ export function Settings() {
     );
   }
 
+  const tabCounts: Partial<Record<Tab, number>> = {
+    editions: editions.length,
+    dimensions: activeDimensions.length,
+    models: activeModels.length,
+  };
+
   return (
     <div className="shell page-enter">
-      <PageHeading kicker={monthKicker(session.now, "设置")} title="设置">
-        <div className={ui.stats}>
-          <div className={ui.statsTop}>
-            <span>{editions.length} 个期次</span>
-            <span>{activeModels.length} 个模型</span>
+      <PageHeading
+        kicker={monthKicker(session.now, "设置")}
+        title="设置"
+        className={styles.pageHead}
+        titleClassName={styles.title}
+      >
+        <div className="masthead-ledger" aria-label="站点数据概览">
+          <div>
+            <span>期次</span>
+            <strong>{editions.length}</strong>
           </div>
-          <div className={ui.statsBottom}>
-            <span>权重合计 {totalWeight}</span>
-            <span>{totalScores} 条评分</span>
+          <div>
+            <span>模型</span>
+            <strong>{activeModels.length}</strong>
+          </div>
+          <div>
+            <span>权重合计</span>
+            <strong>{totalWeight}</strong>
+          </div>
+          <div>
+            <span>评分记录</span>
+            <strong>{totalScores}</strong>
           </div>
         </div>
       </PageHeading>
@@ -416,7 +434,10 @@ export function Settings() {
             onClick={() => setTab(key)}
             onKeyDown={(event) => moveTab(event, key)}
           >
-            {tabLabels[key]}
+            <span>{tabLabels[key]}</span>
+            {tabCounts[key] != null ? (
+              <span className={styles.tabCount}>{tabCounts[key]}</span>
+            ) : null}
           </button>
         ))}
       </nav>

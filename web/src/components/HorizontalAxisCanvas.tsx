@@ -527,7 +527,7 @@ export function HorizontalAxisCanvas({
                     y1={18}
                     x2={skipMedianX}
                     y2={axisY}
-                    stroke="#6b665a"
+                    stroke="var(--ink-3)"
                     strokeWidth="1.2"
                     strokeDasharray="3 3"
                   />
@@ -535,8 +535,8 @@ export function HorizontalAxisCanvas({
                     x={skipLabelX}
                     y={skipLabelY}
                     textAnchor={skipLabelAnchor}
-                    fill="#6b665a"
-                    fontSize="10"
+                    fill="var(--ink-3)"
+                    fontSize="11"
                     fontFamily="var(--font-mono)"
                   >
                     {skipRefLabel} {formatDimension(skipMedianRaw)}
@@ -551,7 +551,7 @@ export function HorizontalAxisCanvas({
                     y1={18}
                     x2={baselineX}
                     y2={axisY}
-                    stroke="#14130f"
+                    stroke="var(--ink)"
                     strokeWidth="1.2"
                     strokeDasharray="5 3"
                   />
@@ -559,8 +559,8 @@ export function HorizontalAxisCanvas({
                     x={baseLabelX}
                     y={14}
                     textAnchor={baseLabelAnchor}
-                    fill="#14130f"
-                    fontSize="10"
+                    fill="var(--ink)"
+                    fontSize="11"
                     fontFamily="var(--font-mono)"
                   >
                     基准 {formatDimension(liveEffectiveBaselineMax)}
@@ -576,7 +576,7 @@ export function HorizontalAxisCanvas({
                 const hasAnchor =
                   effectiveState.anchorSlug != null && stack.slugs.includes(effectiveState.anchorSlug);
                 const dimmed = activeFocusSlug != null && !hasActive;
-                const stroke = hasActive || hasAnchor ? "#b92a20" : "#6b665a";
+                const stroke = hasActive || hasAnchor ? "var(--signal)" : "var(--ink-3)";
                 return (
                   <g key={stack.key} opacity={dimmed ? 0.25 : 1}>
                     <line
@@ -585,20 +585,21 @@ export function HorizontalAxisCanvas({
                       x2={stack.x}
                       y2={axisY}
                       stroke={stroke}
-                      strokeWidth={hasActive ? 1.8 : 1.2}
+                      strokeWidth={hasActive ? 1.8 : 1.15}
                     />
                     {hasAnchor ? (
                       <polygon
-                        points={`${stack.x},${axisY - 5} ${stack.x + 5},${axisY} ${stack.x},${axisY + 5} ${stack.x - 5},${axisY}`}
-                        fill="#b92a20"
+                        points={`${stack.x},${axisY - 5.5} ${stack.x + 5.5},${axisY} ${stack.x},${axisY + 5.5} ${stack.x - 5.5},${axisY}`}
+                        fill="var(--signal)"
+                        stroke="var(--surface)"
+                        strokeWidth="1.5"
                       />
                     ) : (
-                      <rect
-                        x={stack.x - 3}
-                        y={axisY - 3}
-                        width={6}
-                        height={6}
-                        fill={hasActive ? "#b92a20" : "#14130f"}
+                      <polygon
+                        points={`${stack.x},${axisY - 4} ${stack.x + 4},${axisY} ${stack.x},${axisY + 4} ${stack.x - 4},${axisY}`}
+                        fill={hasActive ? "var(--signal)" : "var(--ink)"}
+                        stroke="var(--surface)"
+                        strokeWidth="1.5"
                       />
                     )}
                   </g>
@@ -612,7 +613,7 @@ export function HorizontalAxisCanvas({
                   y1={16}
                   x2={poolHover.x}
                   y2={axisY}
-                  stroke="#b92a20"
+                  stroke="var(--signal)"
                   strokeWidth="1.6"
                   strokeDasharray="4 2"
                 />
@@ -625,7 +626,7 @@ export function HorizontalAxisCanvas({
                   y1={16}
                   x2={scoreToPixelX(dragPreview.snappedScore, viewDomain.min, viewDomain.max, plotWidth, PAD_X)}
                   y2={axisY}
-                  stroke="#b92a20"
+                  stroke="var(--signal)"
                   strokeWidth="1.6"
                   strokeDasharray="3 2"
                 />
@@ -637,15 +638,15 @@ export function HorizontalAxisCanvas({
                 y1={axisY}
                 x2={plotWidth - PAD_X}
                 y2={axisY}
-                stroke="#d3ccbc"
-                strokeWidth="1"
+                stroke="var(--rule)"
+                strokeWidth="1.2"
               />
               <line
                 x1={PAD_X}
                 y1={rulerY}
                 x2={plotWidth - PAD_X}
                 y2={rulerY}
-                stroke="#14130f"
+                stroke="var(--ink)"
                 strokeWidth="1.2"
               />
               {ticks.minor.map((value) => {
@@ -657,7 +658,7 @@ export function HorizontalAxisCanvas({
                     y1={rulerY}
                     x2={tx}
                     y2={rulerY + 5}
-                    stroke="#6b665a"
+                    stroke="var(--ink-3)"
                     strokeWidth="1"
                   />
                 );
@@ -671,14 +672,14 @@ export function HorizontalAxisCanvas({
                       y1={rulerY}
                       x2={tx}
                       y2={rulerY + 9}
-                      stroke="#14130f"
+                      stroke="var(--ink)"
                       strokeWidth="1.3"
                     />
                     <text
                       x={tx}
                       y={rulerY + 23}
                       textAnchor="middle"
-                      fill="#3f3b33"
+                      fill="var(--ink-2)"
                       fontSize="11"
                       fontFamily="var(--font-mono)"
                     >

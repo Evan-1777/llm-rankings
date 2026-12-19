@@ -7,10 +7,11 @@ import type { DetailTarget } from "../components/DetailDrawer";
 import { DimensionScore } from "../components/DimensionScore";
 import scoreStyles from "../components/DimensionScore.module.css";
 import { EditionSwitcher } from "../components/EditionSwitcher";
+import { EditionPrint } from "../components/EditionPrint";
 import { Icon } from "../components/Icons";
 import { LazyRankingNotes } from "../components/LazyRankingNotes";
-import { PageHeading } from "../components/PageHeading";
 import { SortButton } from "../components/SortButton";
+import { ScoreTable } from "../components/ScoreTable";
 import { EmptyState, ErrorState, PageLoading } from "../components/States";
 import { useToast } from "../components/Toast";
 import ui from "../components/ui.module.css";
@@ -29,7 +30,7 @@ import {
 import { useAsyncData } from "../hooks/useAsyncData";
 import type { GeminiExportPalette } from "../lib/exportGeminiImage";
 import { boardDisplays, displayScoreLabel, formatDisplayScore } from "../lib/scoreEmphasis";
-import { formatClock, monthKicker, rankLabel } from "../lib/format";
+import { formatClock, rankLabel } from "../lib/format";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
 import { useDisplayPreferences } from "../preferences/DisplayPreferences";
 import { useSession } from "../session/SessionProvider";
@@ -239,7 +240,7 @@ export function Rankings() {
       kicker: "维度组 / 组内明细",
       title: group.name,
       color: group.color,
-      meta: `${group.dimensions.map((dimension) => dimension.name).join("   /   ")}   ·   组值按综合分公式的组内部分计算`,
+      meta: `${group.dimensions.map((dimension) => dimension.name).join(" / ")} · 组值按组内参与计算维度加权平均`,
       dimensions: group.dimensions,
     });
   };
@@ -382,18 +383,18 @@ export function Rankings() {
   const handleExportAxisModel = useCallback((slug: string) => void exportAxisModel(slug), [exportAxisModel]);
 
   const compositeLabel = displayScoreLabel(displayMode, "综合分", "综合强度", "综合占比");
-  const percentageLabel = displayScoreLabel(displayMode, "加权平均", "相对强度", "最高分占比");
+  const modeLabel = displayScoreLabel(displayMode, "加权平均", "相对强度", "最高分占比");
   const compositeNote = useMemo(
     () =>
       !scorePercentageMode
-        ? "加权平均 / 全部模型"
+        ? "按当期规则计算综合分"
         : scorePercentageMaxMode
           ? displays.compositeMax > 0
-            ? "最高分占比 / 100% = 同项最高分"
-            : "最高分占比 / 需有大于 0 的分值"
+            ? "100% = 同项最高分"
+            : "需有大于 0 的分值"
           : displays.compositeRange
-            ? "相对强度 / 100% = 最强"
-            : "相对强度 / 需至少两个不同分值",
+            ? "100% = 最强"
+            : "需至少两个不同分值",
     [displays.compositeMax, displays.compositeRange, scorePercentageMaxMode, scorePercentageMode],
   );
 
@@ -405,7 +406,7 @@ export function Rankings() {
   } else if (error) {
     if (error instanceof ApiError && error.status === 404 && editionParam) {
       content = (
-        <EmptyState title="期次不存在或未公开" text="该期次可能已删除、改为草稿或链接地址有误。">
+        <EmptyState title="期次不存在或未公开">
           <Button variant="primary" onClick={resetToDefaultEdition}>
             返回默认榜单
           </Button>
@@ -430,7 +431,7 @@ export function Rankings() {
           </Button>
         </EmptyState>
       ) : (
-        <EmptyState title="暂无已公开榜单" text="管理员发布榜单期次后，这里将展示完整排行。" />
+        <EmptyState title="暂无已公开榜单" />
       );
     } else if (dimensions.length === 0) {
       content = (
@@ -439,7 +440,7 @@ export function Rankings() {
           text={
             session.authenticated
               ? "本期尚未启用参与排行的数值维度，在设置中添加或恢复维度后会在这里展开。"
-              : "管理员尚未启用本期的排行维度。"
+              : undefined
           }
         >
           {session.authenticated ? (
@@ -453,7 +454,7 @@ export function Rankings() {
       content = (
         <EmptyState
           title="维度均未纳入评分"
-          text={session.authenticated ? "所有启用维度的权重均为 0，设置权重后开始计算排行。" : "管理员尚未让任何维度参与评分。"}
+          text={session.authenticated ? "所有启用维度的权重均为 0。" : undefined}
         >
           {session.authenticated ? (
             <>
@@ -467,10 +468,7 @@ export function Rankings() {
       );
     } else if (models.length === 0) {
       content = (
-        <EmptyState
-          title="尚无模型"
-          text={session.authenticated ? "创建模型后即可进入排行并录入评分。" : "管理员尚未添加模型。"}
-        >
+        <EmptyState title="尚无模型">
           {session.authenticated ? (
             <Button variant="primary" onClick={() => setModelOpen(true)}>
               新增模型
@@ -507,8 +505,7 @@ export function Rankings() {
       content = (
         <>
           <div className={styles.tableWrap}>
-            <table className={styles.table}>
-              <caption className="sr-only">模型加权综合排行</caption>
+            <ScoreTable className={styles.table} aria-label="模型加权综合排行">
               <thead>
                 <tr>
                   <th scope="col" aria-label="综合排名" className={`${styles.th} ${styles.rankCol}`}>
@@ -554,16 +551,14 @@ export function Rankings() {
                       />
                     );
                   })}
-                  <th scope="col" className={`${styles.th} ${styles.actionCol}`}>
-                    <span className="sr-only">操作</span>
-                  </th>
+                  <th scope="col" aria-label="操作" className={`${styles.th} ${styles.actionCol}`} />
                 </tr>
               </thead>
               <tbody>
                 {sortedModels.map((model) => {
                   const selected = compareSlugs.includes(model.slug);
                   return (
-                    <tr key={model.slug} className={styles.row}>
+                    <tr key={model.slug} className={styles.row} data-selected={selected ? "true" : undefined}>
                       <td className={`${styles.td} ${styles.rankCell}`}>
                         <span className={`${styles.rank} ${model.rank === 1 ? styles.topRank : ""}`}>{rankLabel(model.rank)}</span>
                       </td>
@@ -575,31 +570,34 @@ export function Rankings() {
                       </td>
                       <td className={`${styles.td} ${styles.alignRight} ${styles.scoreValue}`}>
                         {formatDisplayScore(model.score, displayMode, displays.compositeRange, displays.compositeMax)}
+                        {!scorePercentageMode && model.score != null && displays.compositeMax > 0 && (
+                          <span className={styles.scoreTrack} aria-hidden="true">
+                            <span style={{ width: `${100 * model.score / displays.compositeMax}%` }} />
+                          </span>
+                        )}
                       </td>
                       {columns.columns.map((column) => (
                         <td
                           key={column.kind === "group" ? column.group.name : column.dimension.id}
                           className={`${styles.td} ${styles.dimCol} ${styles.alignRight} ${styles.dimValue}`}
                         >
-                          <span className={styles.cellRule}>
-                            {column.kind === "group" ? (
-                              <DimensionScore
-                                value={groupValue(column.group, model.scores, baselines, model.skips, dimensions)}
-                                range={displays.groups.get(column.group.name)?.range}
-                                max={displays.groups.get(column.group.name)?.max}
-                              />
-                            ) : model.skips.includes(column.dimension.id) ? (
-                              <span className={scoreStyles.score}>
-                                <span className={ui.skip}>Skip</span>
-                              </span>
-                            ) : (
-                              <DimensionScore
-                                value={model.scores[String(column.dimension.id)]}
-                                range={displays.dimensions.get(column.dimension.id)?.range}
-                                max={displays.dimensions.get(column.dimension.id)?.max}
-                              />
-                            )}
-                          </span>
+                          {column.kind === "group" ? (
+                            <DimensionScore
+                              value={groupValue(column.group, model.scores, baselines, model.skips, dimensions)}
+                              range={displays.groups.get(column.group.name)?.range}
+                              max={displays.groups.get(column.group.name)?.max}
+                            />
+                          ) : model.skips.includes(column.dimension.id) ? (
+                            <span className={scoreStyles.score}>
+                              <span className={ui.skip}>Skip</span>
+                            </span>
+                          ) : (
+                            <DimensionScore
+                              value={model.scores[String(column.dimension.id)]}
+                              range={displays.dimensions.get(column.dimension.id)?.range}
+                              max={displays.dimensions.get(column.dimension.id)?.max}
+                            />
+                          )}
                         </td>
                       ))}
                       <td className={`${styles.td} ${styles.actionCol}`}>
@@ -610,7 +608,7 @@ export function Rankings() {
                             aria-pressed={selected}
                             onClick={() => toggleCompare(model.slug)}
                           >
-                            <Icon name="compare" />
+                            <Icon name={selected ? "check" : "compare"} />
                           </IconButton>
                           {session.authenticated ? (
                             <IconButton
@@ -626,14 +624,7 @@ export function Rankings() {
                   );
                 })}
               </tbody>
-            </table>
-          </div>
-          <div className={styles.tableFoot}>
-            <p>
-              <span className={styles.footMark} aria-hidden="true" />
-              维度组占一列，组值为组内参与计算维度的加权平均，可与综合分互相还原
-            </p>
-            <p>{percentageLabel}</p>
+            </ScoreTable>
           </div>
         </>
       );
@@ -646,40 +637,61 @@ export function Rankings() {
   const dimensionCount = data ? dimensions.length : canUseSessionCounts ? session.counts.dimensions : 0;
   const modelCount = data ? models.length : canUseSessionCounts ? session.counts.models : 0;
   const scored = data ? scoredCount : canUseSessionCounts ? session.counts.scoredModels : 0;
+  const updatedClock = data?.updatedAt ? formatClock(data.updatedAt) : "—";
+  const countText =
+    modelCount > 0 && scored < modelCount
+      ? `${scored} / ${modelCount} 已评`
+      : `${modelCount} 模型`;
 
   return (
     <div className={`shell page-enter ${compareSlugs.length > 0 ? styles.pageWithBar : ""}`}>
-      <PageHeading kicker={monthKicker(session.now, "排行")} title={data?.edition?.name ?? "综合排行"}>
-        <div className={ui.stats}>
-          <div className={ui.statsTop}>
-            <span>{dimensionCount} 个维度</span>
+      <header className="edition-head">
+        <div className={styles.titleRow}>
+          <div className={styles.editionTitle}>
+            <h1>{data?.edition?.name ?? "综合排行"}</h1>
+            {session.editions.length > 1 && (
+              <>
+                <Icon name="chevron" size={18} />
+                <EditionSwitcher
+                  editions={session.editions}
+                  value={activeEditionSlug}
+                  onChange={selectEdition}
+                  showStatusTags={session.authenticated}
+                  hideLabel
+                />
+              </>
+            )}
           </div>
-          <div className={ui.statsBottom}>
-            <span>{modelCount} 个模型</span>
-            <span>{scored} 已评分</span>
-            <span>{formatClock(data?.updatedAt)}</span>
-          </div>
+          {data?.edition && !data.edition.published ? <span className={ui.draftBadge}>未公开草稿</span> : null}
         </div>
-      </PageHeading>
+        <div className="edition-meta">
+          <span>{countText}</span>
+          <span>{dimensionCount} 维度</span>
+          {updatedClock !== "—" ? <span>{updatedClock} 更新</span> : null}
+        </div>
+        <EditionPrint />
+      </header>
 
       <div className={styles.billHead}>
         <div className={styles.billIntro}>
-          <EditionSwitcher
-            editions={session.editions}
-            value={activeEditionSlug}
-            onChange={selectEdition}
-            showStatusTags={session.authenticated}
-          />
-          {data?.edition && !data.edition.published ? <span className={ui.draftBadge}>未公开草稿</span> : null}
-          <span className={ui.sectionMeta}>{compositeNote} · {formatEditionPolicySummary(data?.edition)}</span>
-          {dimensionScoreEmphasis ? (
-            <span className={ui.legend}>
-              <span className={`${ui.legendSwatch} ${ui.legendLow}`} aria-hidden="true" />
-              低分红 <span aria-hidden="true">→</span>
-              <span className={`${ui.legendSwatch} ${ui.legendHigh}`} aria-hidden="true" />
-              高分蓝
+          {data?.edition && (
+            <details className={styles.policyDetails}>
+              <summary className={styles.policySummary} aria-label={`${modeLabel}，查看评分口径`}>
+                {modeLabel}
+                <Icon name="chevron" size={12} />
+              </summary>
+              <div className={styles.policyPopover}>
+                <p>{compositeNote}</p>
+                <p>{formatEditionPolicySummary(data.edition)}</p>
+                {columns.groups.length > 0 && <p>组分为参与计算维度的加权平均</p>}
+              </div>
+            </details>
+          )}
+          {dimensionScoreEmphasis && dimensions.length > 0 && (
+            <span className={styles.legend} role="img" aria-label="低分到高分">
+              低<span aria-hidden="true" />高
             </span>
-          ) : null}
+          )}
         </div>
         <div className={styles.billActions}>
           <div className={styles.viewSwitch} role="group" aria-label="排行展示视图">
@@ -706,6 +718,7 @@ export function Rankings() {
           </div>
           <Button
             compact
+            className={styles.exportBtn}
             onClick={() => {
               if (viewMode === "axis") {
                 setAxisPickerOpen(true);
@@ -719,12 +732,14 @@ export function Rankings() {
               exporting ||
               !data ||
               data.edition == null ||
-              (viewMode === "axis" && (models.length === 0 || dimensions.length === 0 || data.totalWeight === 0))
+              ((viewMode === "axis" || !session.authenticated) &&
+                (models.length === 0 || dimensions.length === 0 || data.totalWeight === 0))
             }
             aria-label={viewMode === "axis" ? "选择模型导出视角图" : "导出榜单图片"}
+            title={viewMode === "axis" ? "导出视角图" : "导出图片"}
           >
-            <Icon name="download" size={13} />
-            {exporting ? "导出中…" : "导出图片"}
+            <Icon name="download" size={16} />
+            {exporting && <span>导出中…</span>}
           </Button>
           {session.authenticated && data?.edition ? (
             <Button variant="primary" onClick={() => setModelOpen(true)}>

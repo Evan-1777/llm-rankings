@@ -17,6 +17,13 @@
   text-decoration-skip-ink: none;
 }
 
+:global([data-surface="public"]) .tone {
+  background-color: color-mix(in srgb, var(--tone-bg) clamp(0%, calc((var(--tone-mix) - 52%) * 0.72), 34%), transparent);
+  color: color-mix(in srgb, var(--tone-rule) clamp(0%, calc((var(--tone-mix) - 46%) * 1.6), 88%), var(--ink));
+  text-decoration: none;
+  border-radius: 3px;
+}
+
 @media (forced-colors: active) {
   .score {
     background: none !important;

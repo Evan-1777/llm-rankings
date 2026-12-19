@@ -10,6 +10,7 @@ interface EditionSwitcherProps {
   showStatusTags?: boolean;
   disabled?: boolean;
   label?: string;
+  hideLabel?: boolean;
 }
 
 export function EditionSwitcher({
@@ -19,6 +20,7 @@ export function EditionSwitcher({
   showStatusTags = false,
   disabled = false,
   label = "期次",
+  hideLabel = false,
 }: EditionSwitcherProps) {
   const selectId = useId();
   if (editions.length === 0) return null;
@@ -27,11 +29,14 @@ export function EditionSwitcher({
 
   return (
     <div className={styles.wrap}>
-      <label htmlFor={selectId} className={styles.label}>
-        {label}
-      </label>
+      {hideLabel ? null : (
+        <label htmlFor={selectId} className={styles.label}>
+          {label}
+        </label>
+      )}
       <select
         id={selectId}
+        aria-label={hideLabel ? label : undefined}
         className={styles.select}
         value={active.slug}
         disabled={disabled}

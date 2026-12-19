@@ -1,43 +1,117 @@
+.pageHead {
+  padding: 28px 0 22px;
+  gap: 32px;
+  border-bottom: 1px solid var(--rule);
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.pageHead p {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: var(--ink-3);
+}
+
+.pageHead p::before {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--vermilion);
+}
+
+.title {
+  margin-top: 10px;
+  font-family: var(--font-editorial);
+  font-size: clamp(34px, 4vw, 52px);
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  font-weight: 600;
+}
+
 .toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 28px 0 18px;
-  border-bottom: 1px solid var(--rule);
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  padding: 18px 0 14px;
 }
 
 .toolbarStart {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px 12px;
+  flex-wrap: wrap;
   min-width: 0;
 }
 
 .toolbarActions {
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex: none;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.toolbar :global(button) {
+  min-height: 34px;
+  border-radius: 4px;
+  border-color: var(--rule);
+  background: var(--surface);
+  padding: 0 14px;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+}
+
+.toolbar :global(button:hover:not(:disabled)) {
+  border-color: var(--ink);
+  background: var(--paper);
+  color: var(--ink);
 }
 
 .toolbarActions button[aria-pressed="true"] {
-  background: var(--surface);
+  border-color: color-mix(in srgb, var(--signal) 48%, transparent);
+  background: var(--signal-soft);
+  color: var(--signal);
+  font-weight: 500;
+}
+
+.toolbarActions button[aria-pressed="true"]:hover:not(:disabled) {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+  color: var(--signal);
+}
+
+.toolbarActions button[class*="primary"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 500;
+}
+
+.toolbarActions button[class*="primary"]:hover:not(:disabled) {
+  border-color: var(--signal);
+  background: var(--signal);
+  color: var(--surface);
 }
 
 .modeLabel {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--signal) 34%, transparent);
+  border-radius: 3px;
+  background: var(--signal-soft);
+  font-size: 12px;
+  color: var(--signal);
 }
 
 .tableWrap {
   position: relative;
-  margin-top: 8px;
   overflow-x: auto;
-  border-top: 1px solid var(--ink);
-  border-bottom: 1px solid var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-top: 2px solid var(--ink);
+  border-radius: 0 0 6px 6px;
 }
 
 .table {
@@ -48,9 +122,10 @@
 }
 
 .th {
-  height: 52px;
+  height: 54px;
   padding: 0 12px;
-  border-bottom: 1px solid var(--ink);
+  border-bottom: 1px solid var(--rule);
+  background: color-mix(in srgb, var(--hover) 45%, var(--surface));
   font-weight: 400;
   text-align: left;
   vertical-align: middle;
@@ -61,42 +136,46 @@
   position: sticky;
   left: 0;
   z-index: 2;
-  padding-left: 0;
-  background: var(--paper);
+  padding-left: 20px;
+  background: color-mix(in srgb, var(--hover) 45%, var(--surface));
+}
+
+.th button > span:first-child,
+.th button > span:last-child {
+  font-size: 11px;
 }
 
 .th:last-child,
 .td:last-child {
-  padding-right: 0;
+  padding-right: 20px;
 }
 
-.th:first-child,
 .td:first-child {
-  padding-left: 0;
+  padding-left: 20px;
 }
 
 .modelCol {
-  width: 210px;
+  width: 224px;
 }
 
 .dimCol {
-  width: 72px;
+  width: 78px;
 }
 
 .scoreCol {
-  width: 100px;
+  width: 104px;
 }
 
 .rankCol {
-  width: 76px;
+  width: 74px;
 }
 
 .scoredCol {
-  width: 132px;
+  width: 112px;
 }
 
 .actionCol {
-  width: 128px;
+  width: 136px;
 }
 
 .alignRight {
@@ -109,18 +188,23 @@
 }
 
 .td {
-  height: 64px;
+  height: 62px;
   padding: 0 12px;
   border-bottom: 1px solid var(--rule);
   vertical-align: middle;
+  transition: background-color 140ms var(--ease);
 }
 
 tbody tr:last-child .td {
   border-bottom: 0;
 }
 
-.row:hover {
-  background: var(--surface);
+.row:hover .td {
+  background: color-mix(in srgb, var(--hover) 52%, var(--surface));
+}
+
+.row:hover .modelCell {
+  background: color-mix(in srgb, var(--hover) 52%, var(--surface));
 }
 
 .hiddenRow .modelName,
@@ -133,7 +217,6 @@ tbody tr:last-child .td {
 }
 
 .scoredValue {
-  font-family: var(--font-mono);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   color: var(--ink-2);
@@ -141,7 +224,7 @@ tbody tr:last-child .td {
 
 .scoredTotal {
   color: var(--ink-3);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .modelCell {
@@ -149,55 +232,79 @@ tbody tr:last-child .td {
   left: 0;
   z-index: 1;
   min-width: 0;
-  background: var(--paper);
+  background: var(--surface);
 }
 
 .modelName {
   display: inline-block;
   max-width: 100%;
-  font-size: 17px;
-  font-weight: 500;
+  font-size: 15px;
+  font-weight: 600;
   letter-spacing: -0.01em;
-  line-height: 1.25;
+  line-height: 1.3;
+  color: var(--ink);
+  transition: color 140ms var(--ease);
+}
+
+.modelName:hover {
+  color: var(--signal);
+  text-decoration: none;
 }
 
 .vendor {
   display: block;
-  margin-top: 5px;
+  margin-top: 3px;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: 0.03em;
   color: var(--ink-3);
 }
 
 .dimCell {
   text-align: right;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
 .dimValue {
   font-size: 14px;
+  color: var(--ink-2);
 }
 
 .scoreValue {
-  font-family: var(--font-mono);
+  font-family: var(--font-editorial);
   font-size: 22px;
+  font-weight: 600;
   letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: lining-nums tabular-nums;
+  color: var(--ink);
   white-space: nowrap;
 }
 
 .rankValue {
-  font-family: var(--font-mono);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-editorial);
+  font-style: italic;
+  font-size: 16px;
+  font-variant-numeric: lining-nums tabular-nums;
+  color: var(--ink-3);
+}
+
+.rowActionBtn {
+  border-radius: 4px;
+  border-color: var(--rule);
+  background: var(--paper);
   color: var(--ink-2);
+  font-size: 12px;
+  padding: 0 11px;
+  min-height: 30px;
+}
+
+.rowActionBtn:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: var(--surface);
+  color: var(--ink);
 }
 
 .frozen {
@@ -211,13 +318,12 @@ tbody tr:last-child .td {
 
 .cellInput {
   width: 100%;
-  height: 42px;
-  padding: 0 6px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  background: transparent;
-  font-family: var(--font-mono);
+  height: 40px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-bottom: 1.5px solid var(--rule);
+  border-radius: 3px 3px 0 0;
+  background: color-mix(in srgb, var(--paper) 65%, transparent);
   font-size: 14px;
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -229,29 +335,31 @@ tbody tr:last-child .td {
 }
 
 .cellInput:hover:not(:disabled) {
-  background: var(--surface);
+  background: var(--paper);
+  border-bottom-color: var(--ink-3);
 }
 
 .cellInput:focus-visible {
   outline: none;
-  border-bottom-color: var(--ink);
-  background: var(--surface);
+  border-color: color-mix(in srgb, var(--signal) 36%, transparent);
+  border-bottom-color: var(--signal);
+  background: var(--paper);
 }
 
 .inputDirty {
-  border-bottom-color: var(--ink-3);
-  background: var(--surface);
+  border-bottom-color: var(--score-high-rule);
+  background: color-mix(in srgb, var(--score-high) 14%, var(--paper));
 }
 
 .inputSkipped {
   color: var(--ink-3);
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
 }
 
 .inputError {
   color: var(--signal);
   border-bottom-color: var(--signal);
-  background: color-mix(in srgb, var(--signal) 7%, transparent);
+  background: var(--signal-soft);
 }
 
 .inputError:focus-visible {
@@ -262,6 +370,16 @@ tbody tr:last-child .td {
   padding-bottom: 96px;
 }
 
+.editBar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  background: var(--surface) var(--stock);
+  border-top: 2px solid var(--signal);
+}
+
 .editBarInner {
   display: flex;
   align-items: center;
@@ -269,31 +387,31 @@ tbody tr:last-child .td {
   gap: 24px;
   min-height: 68px;
   padding: 10px 0;
+  flex-wrap: wrap;
 }
 
 .editStatus {
   display: flex;
   align-items: baseline;
-  gap: 14px;
+  gap: 12px;
   flex-wrap: wrap;
   min-width: 0;
 }
 
 .editCount {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  letter-spacing: 0.02em;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
 
 .editHint {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.02em;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
 .editError {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.45;
   color: var(--signal);
 }
@@ -301,8 +419,13 @@ tbody tr:last-child .td {
 .editActions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex: none;
+}
+
+.editActions :global(button) {
+  border-radius: 4px;
+  min-height: 36px;
 }
 
 .axisEntryBtn {
@@ -313,21 +436,28 @@ tbody tr:last-child .td {
   gap: 3px;
   width: 100%;
   height: 100%;
+  padding: 4px 6px;
+  border-radius: 4px;
   text-align: right;
   color: var(--ink);
-  transition: color 140ms var(--ease);
+  transition: color 140ms var(--ease), background-color 140ms var(--ease);
+}
+
+.axisEntryBtn:hover {
+  background: var(--signal-soft);
 }
 
 .axisEntryLabel {
   position: relative;
   display: inline-flex;
   align-items: center;
-  font-size: 10px;
-  letter-spacing: 0.03em;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
   white-space: normal;
-  line-height: 1.35;
+  line-height: 1.3;
   overflow-wrap: anywhere;
-  border-bottom: 1px solid var(--ink);
+  border-bottom: 1.5px solid var(--signal);
   padding-bottom: 1px;
 }
 
@@ -336,25 +466,46 @@ tbody tr:last-child .td {
   right: calc(100% + 4px);
   top: 50%;
   transform: translateY(-50%);
-  color: var(--ink-3);
-  transition: color 140ms var(--ease), transform 140ms var(--ease);
-}
-
-.axisEntryBtn:hover .axisEntryLabel {
-  border-bottom-color: var(--signal);
+  color: var(--signal);
+  transition: transform 140ms var(--ease);
 }
 
 .axisEntryBtn:hover .axisEntryArrow,
 .axisEntryBtn:focus-visible .axisEntryArrow {
-  color: var(--signal);
   transform: translate(2px, -50%);
 }
 
 .axisEntrySub {
-  min-height: 10px;
-  font-family: var(--font-mono);
-  font-size: 10px;
+  min-height: 11px;
+  font-size: 11px;
   line-height: 1;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
   color: var(--ink-3);
+}
+
+@media (max-width: 1120px) {
+  .th:first-child,
+  .modelCell {
+    border-right: 1px solid var(--rule);
+  }
+}
+
+@media (max-width: 980px) {
+  .pageHead {
+    grid-template-columns: 1fr;
+    gap: 20px;
+    padding: 22px 0 18px;
+  }
+}
+
+@media (max-width: 760px) {
+  .th:first-child,
+  .td:first-child {
+    padding-left: 14px;
+  }
+
+  .th:last-child,
+  .td:last-child {
+    padding-right: 14px;
+  }
 }

@@ -2,19 +2,139 @@
   padding-bottom: 88px;
 }
 
+.titleRow {
+  grid-area: title;
+  align-self: end;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
 .billHead {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 20px;
-  padding: 32px 0 16px;
+  gap: 16px;
+  padding: 8px 0 12px;
 }
 
 .billIntro {
   display: flex;
   align-items: center;
-  gap: 14px;
-  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+
+.editionTitle {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.editionTitle > svg {
+  flex: none;
+  transform: rotate(90deg);
+  color: var(--signal);
+}
+
+.editionTitle > div {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  overflow: hidden;
+  flex-wrap: nowrap;
+}
+
+.editionTitle > div > span {
+  display: none;
+}
+
+.editionTitle select {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.editionTitle:has(select):hover,
+.editionTitle:focus-within {
+  color: var(--signal);
+}
+
+.editionTitle:focus-within {
+  outline: 2px solid var(--signal);
+  outline-offset: 4px;
+}
+
+.legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.legend span {
+  width: 48px;
+  height: 6px;
+  border-radius: 2px;
+  border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+  background: linear-gradient(to right, var(--score-low), var(--paper), var(--score-high));
+}
+
+.policyDetails {
+  position: relative;
+}
+
+.policySummary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  font-size: 13px;
+  color: var(--ink-2);
+  cursor: pointer;
+  list-style: none;
+}
+
+.policySummary svg {
+  transform: rotate(90deg);
+}
+
+.policyDetails[open] svg {
+  transform: rotate(-90deg);
+}
+
+.policySummary::-webkit-details-marker {
+  display: none;
+}
+
+.policySummary:hover,
+.policyDetails[open] .policySummary {
+  color: var(--signal);
+}
+
+.policyPopover {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  min-width: 240px;
+  max-width: min(320px, calc(100vw - 32px));
+  padding: 10px 12px;
+  border: 1px solid var(--ink);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.policyPopover p + p {
+  margin-top: 4px;
 }
 
 .billActions {
@@ -22,13 +142,13 @@
   align-items: center;
   gap: 8px;
   flex: none;
-  flex-wrap: wrap;
 }
 
 .viewSwitch {
   display: inline-flex;
   align-items: center;
-  border: 1px solid var(--rule);
+  border: 1px solid #cfc7ba;
+  border-radius: 5px;
   background: var(--surface);
 }
 
@@ -36,8 +156,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 30px;
+  width: 44px;
+  height: 34px;
   border: 0;
   border-right: 1px solid var(--rule);
   background: transparent;
@@ -45,7 +165,12 @@
   transition: background-color 120ms var(--ease), color 120ms var(--ease);
 }
 
+.viewSwitchBtn:first-child {
+  border-radius: 4px 0 0 4px;
+}
+
 .viewSwitchBtn:last-child {
+  border-radius: 0 4px 4px 0;
   border-right: 0;
 }
 
@@ -64,6 +189,14 @@
   color: var(--paper);
 }
 
+.billActions .exportBtn {
+  min-height: 36px;
+  padding-inline: 10px;
+  border-color: #cfc7ba;
+  border-radius: 5px;
+  gap: 6px;
+}
+
 .tableWrap {
   position: relative;
   overflow-x: auto;
@@ -79,11 +212,9 @@
 
 .th {
   position: relative;
-  height: 58px;
-  /* The label shares a row with the vertically centred detail chevron, so the
-     block sits low enough for the text itself to land on the row's centre. */
-  padding: 21px 12px 6px;
-  border-bottom: 1px solid var(--ink);
+  height: 46px;
+  padding: 14px 12px 6px;
+  border-bottom: 1px solid var(--rule);
   vertical-align: top;
   text-align: left;
   font-weight: 400;
@@ -143,13 +274,14 @@
    the dimension detail stay separate controls without changing column widths. */
 .detailBtn {
   position: absolute;
-  right: -9px;
+  z-index: 1;
+  right: -10px;
   top: 50%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 32px;
   transform: translateY(-50%);
   color: var(--ink-3);
   opacity: 0.5;
@@ -162,13 +294,6 @@
   color: var(--ink);
 }
 
-.cellRule {
-  display: inline-block;
-  padding-left: 8px;
-  border-left: 2px solid var(--rule);
-  line-height: 1.2;
-}
-
 .actionCol {
   width: 96px;
 }
@@ -177,8 +302,8 @@
   display: flex;
   flex-direction: column;
   font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.06em;
+  font-size: 11px;
+  letter-spacing: 0.04em;
   color: var(--ink-3);
 }
 
@@ -198,12 +323,18 @@
   text-align: right;
 }
 
-.row:hover {
-  background: var(--surface);
+.table .row[data-selected="true"] {
+  background: var(--signal-soft);
+}
+
+.row[data-selected="true"] .rowActions button[aria-pressed="true"] {
+  background: var(--signal);
+  color: var(--paper);
+  border-color: var(--signal);
 }
 
 .td {
-  height: 82px;
+  height: 66px;
   padding: 0 12px;
   border-bottom: 1px solid var(--rule);
   vertical-align: middle;
@@ -225,65 +356,81 @@ tbody tr:last-child .td {
   white-space: nowrap;
 }
 
-.rank::before {
-  content: "";
-  flex: none;
-  width: 3px;
-  height: 18px;
-}
-
 .rank {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-family: var(--font-mono);
-  font-size: 15px;
-  letter-spacing: 0.04em;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-2);
+  color: var(--ink-3);
+  font: italic 23px/1 var(--font-editorial);
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: -.045em;
 }
 
 .topRank {
   color: var(--signal);
+  font-weight: 700;
 }
 
-.topRank::before {
-  background: var(--signal);
+.topRank::after {
+  content: "";
+  height: 7px;
+  width: 7px;
+  margin: 0 0 12px 6px;
+  background: var(--vermilion);
+  transform: rotate(45deg);
 }
 
 .modelCell {
   min-width: 180px;
+  padding-block: 10px;
 }
 
 .modelName {
   display: inline-block;
   max-width: 100%;
   font-size: 17px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.01em;
 }
 
 .vendor {
   display: block;
-  margin-top: 5px;
+  margin-top: 3px;
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  font-size: 12px;
+  letter-spacing: 0.01em;
   color: var(--ink-3);
 }
 
 .scoreValue {
   font-family: var(--font-mono);
-  font-size: 24px;
+  font-size: 21px;
+  font-weight: 600;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.scoreTrack {
+  display: block;
+  height: 3px;
+  width: 64px;
+  margin: 4px 0 0 auto;
+  background: var(--rule);
+}
+
+.scoreTrack span {
+  display: block;
+  height: 100%;
+  background: var(--ink-2);
+}
+
+.row:is(:hover, :focus-within, [data-selected="true"]) .scoreTrack span,
+.row:has(.topRank) .scoreTrack span {
+  background: var(--vermilion);
 }
 
 .dimValue {
@@ -296,25 +443,13 @@ tbody tr:last-child .td {
   gap: 6px;
 }
 
-.tableFoot {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 20px;
-  padding: 14px 0 0;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.03em;
-  color: var(--ink-3);
+.rowActions button:not([aria-pressed="true"]) {
+  border-color: transparent;
 }
 
-.footMark {
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  margin-right: 8px;
-  background: var(--signal);
-  vertical-align: 1px;
+.rowActions button:hover {
+  background: var(--signal-soft);
+  color: var(--signal);
 }
 
 .notes {
@@ -460,6 +595,11 @@ tbody tr:last-child .td {
 
 .chip button {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin: -5px -8px -5px 0;
   color: var(--ink-3);
 }
 
@@ -476,31 +616,58 @@ tbody tr:last-child .td {
 
 .compareHint {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   color: var(--ink-3);
 }
 
 @media (max-width: 760px) {
   .pageWithBar {
-    /* The wrapped compare bar is ~101px tall; keep the notes clear of it. */
-    padding-bottom: 116px;
+    /* The wrapped compare bar is ~108px tall; keep the notes clear of it. */
+    padding-bottom: 124px;
   }
 
   .billHead {
-    padding: 24px 0 12px;
-    align-items: flex-start;
     flex-wrap: wrap;
-    gap: 12px;
+    padding: 8px 0 12px;
+    align-items: center;
+    gap: 8px;
   }
 
   .billIntro {
-    flex-direction: column;
-    gap: 3px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .editionTitle {
+    gap: 4px;
+    min-height: 44px;
+  }
+
+  .viewSwitchBtn {
+    width: 42px;
+    height: 42px;
+  }
+
+  .billActions .exportBtn {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .billHead:has(.viewSwitchBtn:first-child[aria-pressed="true"]) .legend {
+    display: none;
+  }
+
+  .legend span {
+    width: 32px;
+  }
+
+  .billActions {
+    flex-wrap: wrap;
   }
 
   .th {
-    height: 50px;
-    padding: 17px 4px 4px;
+    height: 40px;
+    padding: 12px 4px 4px;
   }
 
   .th:first-child,
@@ -522,11 +689,11 @@ tbody tr:last-child .td {
   }
 
   .scoreCol {
-    width: 74px;
+    width: 86px;
   }
 
   .actionCol {
-    width: 80px;
+    width: 48px;
   }
 
   .dimCol {
@@ -542,21 +709,29 @@ tbody tr:last-child .td {
   }
 
   .td {
-    height: 70px;
+    height: 62px;
     padding: 0 4px;
   }
 
   .rank {
-    gap: 5px;
-    font-size: 14px;
+    font-size: 18px;
   }
 
-  .rank::before {
-    height: 15px;
+  .topRank::after {
+    width: 5px;
+    height: 5px;
+    margin: 0 0 10px 4px;
+  }
+
+  .scoreTrack {
+    width: 51px;
+    height: 2px;
+    margin-top: 3px;
   }
 
   .modelCell {
     min-width: 0;
+    padding-block: 8px;
   }
 
   .modelName {
@@ -567,23 +742,25 @@ tbody tr:last-child .td {
 
   .vendor {
     max-width: 100%;
-    font-size: 10px;
-    letter-spacing: 0.08em;
+    font-size: 11px;
+    letter-spacing: 0.02em;
   }
 
   .scoreValue {
     font-size: 18px;
   }
 
+  .table:has(.rowActions button + button) .actionCol {
+    width: 76px;
+  }
+
   .rowActions {
     gap: 4px;
   }
 
-  .tableFoot {
-    flex-direction: column;
-    gap: 5px;
-    padding-top: 12px;
-    font-size: 10px;
+  .rowActions button:only-child {
+    width: 42px;
+    height: 44px;
   }
 
   .compareInner {

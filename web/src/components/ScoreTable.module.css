@@ -1,0 +1,19 @@
+.table {
+  position: relative;
+}
+
+@media (hover: hover) {
+  .table:hover {
+    --wash: rgb(125 91 42 / 5%);
+    background: linear-gradient(var(--wash), var(--wash))
+      var(--column-x, 0) 0 / var(--column-width, 0) 100% no-repeat;
+  }
+}
+
+.table tbody tr:is(:hover, :focus-within) {
+  background-color: rgb(125 91 42 / 6%);
+}
+
+.table tbody tr {
+  transition: background-color 120ms var(--ease);
+}

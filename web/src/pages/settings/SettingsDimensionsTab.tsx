@@ -101,14 +101,14 @@ export function SettingsDimensionsTab({
     <section role="tabpanel" id="panel-dimensions" aria-labelledby="tab-dimensions" className={styles.panel}>
       <div className={styles.panelHead}>
         <div className={styles.panelIntro}>
-          <p className={ui.sectionLabel}>按期维度</p>
+          <p className={styles.sectionLabel}>按期维度</p>
           <EditionSwitcher editions={editions} value={activeDimEditionSlug} onChange={onSelectEdition} showStatusTags />
           {activeDimEditionSlug ? (
             <>
-              <span className={ui.sectionMeta}>
-                {activeCount} 启用 / {archivedCount} 归档
+              <span className={styles.sectionMeta}>
+                {activeCount} 启用 · {archivedCount} 归档
               </span>
-              <label className={ui.checkboxRow}>
+              <label className={`${ui.checkboxRow} ${styles.filterCheck}`}>
                 <input type="checkbox" checked={showArchived} onChange={(event) => onShowArchivedChange(event.target.checked)} />
                 显示已归档
               </label>
@@ -116,7 +116,7 @@ export function SettingsDimensionsTab({
           ) : null}
         </div>
         {activeDimEditionSlug ? (
-          <Button variant="primary" onClick={onNew}>
+          <Button variant="primary" className={styles.primaryBtn} onClick={onNew}>
             <Icon name="plus" size={14} />
             新增维度
           </Button>
@@ -225,16 +225,16 @@ export function SettingsDimensionsTab({
                     {dimension.description ? <span className={styles.itemMeta}>{dimension.description}</span> : null}
                     <span className={styles.itemMeta}>{baselineMeta(dimension)}</span>
                   </div>
-                  <span className={styles.weight}>{dimension.weight}</span>
+                  <span className={`${styles.weight} ${dimension.weight === 0 ? styles.weightZero : ""}`}>{dimension.weight}</span>
                   <span className={styles.status}>
                     {dimension.archivedAt ? (
-                      <span className={ui.tag}>已归档</span>
+                      <span className={`${styles.statusTag} ${styles.statusArchived}`}>已归档</span>
                     ) : dimension.textMode ? (
                       <span className={`${styles.statusTag} ${styles.statusIdle}`}>文字</span>
                     ) : dimension.weight === 0 ? (
                       <span className={`${styles.statusTag} ${styles.statusIdle}`}>不纳入</span>
                     ) : (
-                      <span className={styles.statusLive}>参与排行</span>
+                      <span className={`${styles.statusTag} ${styles.statusLive}`}>参与排行</span>
                     )}
                   </span>
                   <span className={styles.groupCell}>
@@ -302,17 +302,18 @@ export function SettingsDimensionsTab({
                   </span>
                   <div className={styles.rowActions}>
                     {!dimension.archivedAt ? (
-                      <IconButton label={`编辑维度：${dimension.name}`} onClick={() => onEdit(dimension)}>
+                      <IconButton className={styles.iconAction} label={`编辑维度：${dimension.name}`} onClick={() => onEdit(dimension)}>
                         <Icon name="edit" />
                       </IconButton>
                     ) : null}
                     <IconButton
+                      className={styles.iconAction}
                       label={dimension.archivedAt ? `恢复维度：${dimension.name}` : `归档维度：${dimension.name}`}
                       onClick={() => onArchive(dimension)}
                     >
                       <Icon name={dimension.archivedAt ? "restore" : "archive"} />
                     </IconButton>
-                    <IconButton label={`删除维度：${dimension.name}`} danger onClick={() => onDelete(dimension)}>
+                    <IconButton className={styles.iconAction} label={`删除维度：${dimension.name}`} danger onClick={() => onDelete(dimension)}>
                       <Icon name="trash" />
                     </IconButton>
                   </div>

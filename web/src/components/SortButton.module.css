@@ -44,7 +44,7 @@
 }
 
 .wrap {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.03em;
   white-space: normal;
   line-height: 1.35;
@@ -60,9 +60,9 @@
 }
 
 .sub {
-  min-height: 10px;
+  min-height: 11px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1;
   letter-spacing: 0.04em;
   color: var(--ink-3);
@@ -70,6 +70,6 @@
 
 @media (max-width: 760px) {
   .label {
-    font-size: 10px;
+    font-size: 11px;
   }
 }

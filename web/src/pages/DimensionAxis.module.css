@@ -18,20 +18,42 @@
   flex-wrap: wrap;
 }
 
+.navLeft :global(button) {
+  border-radius: 4px;
+  border-color: var(--rule);
+  background: var(--surface);
+  min-height: 32px;
+  font-size: 12px;
+}
+
+.navLeft :global(button:hover:not(:disabled)) {
+  border-color: var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+}
+
 .editionBadge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
+  min-height: 32px;
   padding: 4px 10px;
   border: 1px solid var(--rule);
+  border-radius: 4px;
   background: var(--surface);
   font-size: 12px;
   color: var(--ink-2);
 }
 
 .draftTag {
-  font-family: var(--font-mono);
-  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--signal) 34%, transparent);
+  background: var(--signal-soft);
+  font-size: 11px;
   color: var(--signal);
 }
 
@@ -42,23 +64,53 @@
 }
 
 .dimSelectLabel {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.06em;
+  font-size: 12px;
+  letter-spacing: 0.03em;
   color: var(--ink-3);
 }
 
 .dimSelect {
-  min-width: 180px;
+  min-width: 190px;
+  min-height: 32px;
   border: 1px solid var(--rule);
+  border-radius: 4px;
   background: var(--surface);
-  padding: 6px 10px;
+  padding: 5px 10px;
   font-size: 13px;
   line-height: 1.4;
 }
 
 .dimSelect:hover:not(:disabled) {
   border-color: var(--ink-3);
+}
+
+.pageHead {
+  padding: 20px 0 20px;
+  gap: 32px;
+  border-bottom: 1px solid var(--rule);
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.pageHead p {
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  color: var(--ink-3);
+}
+
+.pageHead p::before {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--vermilion);
+}
+
+.title {
+  margin-top: 10px;
+  font-family: var(--font-editorial);
+  font-size: clamp(32px, 4vw, 50px);
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  font-weight: 600;
 }
 
 .lowerGrid {
@@ -71,8 +123,10 @@
 
 .dockPanel {
   border: 1px solid var(--rule);
+  border-top: 2px solid var(--ink);
+  border-radius: 0 0 6px 6px;
   background: var(--surface);
-  padding: 14px;
+  padding: 16px 20px;
   min-width: 0;
 }
 
@@ -80,33 +134,47 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
-  padding-bottom: 10px;
+  gap: 10px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--rule);
 }
 
 .dockTitle {
-  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-editorial);
+  font-size: 18px;
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+
+.dockTitle::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  background: var(--vermilion);
+  transform: rotate(45deg);
+  flex: none;
 }
 
 .dockMeta {
-  font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
 }
 
 .poolGroup {
-  margin-top: 12px;
+  margin-top: 14px;
 }
 
 .poolGroupTitle {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.06em;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
   color: var(--ink-3);
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
 .poolList {
@@ -120,10 +188,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 8px;
+  padding: 7px 10px;
   border: 1px solid var(--rule);
+  border-radius: 4px;
   background: var(--paper);
   scroll-margin-bottom: 96px;
+  transition: border-color 140ms var(--ease);
 }
 
 .poolItem:hover {
@@ -158,15 +228,15 @@
 
 .poolName {
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
+  color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .poolSub {
-  font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   color: var(--ink-3);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -181,23 +251,26 @@
 }
 
 .axisIconBtn {
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid transparent;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--surface);
   color: var(--ink-2);
+  transition: border-color 140ms var(--ease), background-color 140ms var(--ease), color 140ms var(--ease);
 }
 
 .axisIconBtn:hover:not(:disabled) {
-  border-color: var(--rule);
-  background: var(--hover);
+  border-color: var(--ink);
+  background: var(--paper);
   color: var(--ink);
 }
 
 .emptyPool {
-  padding: 8px 0;
+  padding: 12px 0 4px;
   font-size: 12px;
   color: var(--ink-3);
 }
@@ -211,13 +284,15 @@
 .previewRow {
   width: 100%;
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) auto auto;
+  grid-template-columns: 36px minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 8px;
-  padding: 7px 6px;
+  gap: 10px;
+  padding: 9px 8px;
   border-bottom: 1px solid var(--rule);
-  font-size: 12px;
+  border-radius: 3px;
+  font-size: 13px;
   text-align: left;
+  transition: background-color 120ms var(--ease);
 }
 
 .previewRow:last-child {
@@ -228,41 +303,48 @@
   cursor: pointer;
 }
 
-.previewRowInteractive:hover,
+.previewRowInteractive:hover {
+  background: color-mix(in srgb, var(--hover) 62%, var(--surface));
+}
+
 .previewRowActive {
-  background: var(--hover);
+  background: var(--signal-soft);
 }
 
 .previewRank {
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-family: var(--font-editorial);
+  font-style: italic;
+  font-size: 14px;
   color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: lining-nums tabular-nums;
 }
 
 .previewName {
   min-width: 0;
+  font-weight: 500;
+  color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .previewScore {
-  font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
 
 .previewDelta {
-  font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
   text-align: right;
-  min-width: 56px;
+  min-width: 58px;
+  color: var(--ink-3);
 }
 
 .rankUp {
-  color: #174f5b;
+  color: var(--score-high-rule);
 }
 
 .rankDown {
@@ -273,14 +355,25 @@
   position: fixed;
   z-index: 60;
   transform: translate(-50%, -120%);
-  padding: 4px 10px;
-  border: 1px solid var(--ink);
-  background: var(--paper);
+  padding: 5px 12px;
+  border: 1px solid var(--signal);
+  border-radius: 4px;
+  background: var(--surface);
   color: var(--ink);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   pointer-events: none;
   white-space: nowrap;
+}
+
+.editBar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  background: var(--surface) var(--stock);
+  border-top: 2px solid var(--signal);
 }
 
 .editBarInner {
@@ -302,8 +395,10 @@
 }
 
 .editCount {
-  font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
 
 .editError {
@@ -318,13 +413,37 @@
   flex: none;
 }
 
+.editActions :global(button) {
+  border-radius: 4px;
+  min-height: 36px;
+}
+
+.editActions .axisIconBtn {
+  width: 36px;
+  height: 36px;
+}
+
+@media (max-width: 980px) {
+  .pageHead {
+    grid-template-columns: 1fr;
+    gap: 20px;
+    padding: 18px 0 16px;
+  }
+}
+
 @media (max-width: 960px) {
   .lowerGrid {
     grid-template-columns: 1fr;
   }
 
   .axisIconBtn {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: 40px;
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 760px) {
+  .dockPanel {
+    padding: 14px 16px;
   }
 }

@@ -1,5 +1,26 @@
+.pageHead {
+  padding: 28px 0 20px;
+  gap: 32px;
+}
+
+.pageHead p {
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+.pageHead p::before {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--vermilion);
+}
+
 .title {
-  font-size: clamp(40px, 4.8vw, 64px);
+  font-family: var(--font-editorial);
+  font-size: clamp(32px, 4.4vw, 64px);
+  line-height: 1.12;
+  letter-spacing: -0.025em;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -12,30 +33,31 @@
   align-items: flex-end;
   justify-content: space-between;
   gap: 20px;
-  padding-bottom: 12px;
+  padding-bottom: 10px;
   border-bottom: 1px solid var(--ink);
 }
 
 .scoreLine span {
   font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.1em;
+  font-size: 12px;
+  letter-spacing: 0.04em;
   color: var(--ink-3);
 }
 
 .scoreLine strong {
   font-family: var(--font-mono);
-  font-size: clamp(56px, 6.4vw, 90px);
-  line-height: 0.82;
-  letter-spacing: -0.06em;
+  color: var(--ink);
+  font-size: clamp(40px, 4vw, 56px);
+  line-height: 0.88;
+  letter-spacing: -0.05em;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
 .facts {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  padding-top: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding-top: 10px;
 }
 
 .facts div {
@@ -54,9 +76,14 @@
 
 .facts span {
   font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.04em;
+  font-size: 12px;
+  letter-spacing: 0.02em;
   color: var(--ink-3);
+}
+
+.facts div:first-child b {
+  font: italic 21px/1 var(--font-editorial);
+  font-variant-numeric: lining-nums tabular-nums;
 }
 
 .facts b {
@@ -92,7 +119,7 @@
   align-items: center;
   gap: 7px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.03em;
   color: var(--ink-2);
 }
@@ -111,8 +138,61 @@
 .sectionNotes {
   display: inline-flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   flex-wrap: wrap;
+}
+
+.policyDetails {
+  position: relative;
+}
+
+.policySummary {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 0 0 1px;
+  border-bottom: 1px dotted var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.25;
+  color: var(--ink-3);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.policySummary::after {
+  content: "▾";
+  font-size: 12px;
+}
+
+.policySummary::-webkit-details-marker {
+  display: none;
+}
+
+.policySummary:hover,
+.policyDetails[open] .policySummary {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
+}
+
+.policyPopover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  min-width: 220px;
+  max-width: min(300px, calc(100vw - 32px));
+  padding: 10px 12px;
+  border: 1px solid var(--ink);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.policyPopover p + p {
+  margin-top: 4px;
 }
 
 .dimTable {
@@ -126,7 +206,7 @@
   border-bottom: 1px solid var(--ink);
   text-align: left;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 400;
   letter-spacing: 0.08em;
   color: var(--ink-3);
@@ -153,13 +233,19 @@
   font-size: 15px;
 }
 
-.weight {
+.zeroBadge {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  background: var(--surface);
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--ink-3);
+  vertical-align: middle;
 }
 
-.num {
+.dimTable .num {
   text-align: right;
 }
 
@@ -190,7 +276,7 @@
 }
 
 .rankTotal {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
@@ -206,15 +292,75 @@
 }
 
 .barTrack {
+  position: relative;
   display: block;
-  height: 8px;
+  margin-inline: 7px;
+  height: 1px;
   background: var(--rule);
 }
 
-.barFill {
-  display: block;
-  height: 100%;
-  background: var(--ink);
+.barTrack::before,
+.barTrack::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  width: 1px;
+  height: 7px;
+  background: color-mix(in srgb, var(--ink-3) 45%, transparent);
+}
+
+.barTrack::before {
+  left: 0;
+}
+
+.barTrack::after {
+  right: 0;
+}
+
+.barSpan {
+  position: absolute;
+  top: -1px;
+  height: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-3) 26%, transparent);
+}
+
+.peer {
+  position: absolute;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(58, 53, 45, 0.24);
+  transform: translate(-50%, -50%);
+}
+
+.currentDot {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--paper);
+  border-radius: 50%;
+  background: var(--signal);
+  transform: translate(-50%, -50%);
+  transition: transform 140ms var(--ease);
+}
+
+.table tbody tr:hover .currentDot {
+  transform: translate(-50%, -50%) scale(1.18);
+}
+
+@media (forced-colors: active) {
+  .peer {
+    background: GrayText;
+  }
+
+  .currentDot {
+    background: Highlight;
+    border-color: Canvas;
+  }
 }
 
 .textSection {
@@ -265,7 +411,7 @@
   align-items: center;
   gap: 8px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 0.08em;
   color: var(--ink-3);
 }
@@ -289,7 +435,7 @@
 .commentaryTime {
   margin-left: 14px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-3);
   white-space: nowrap;
 }
@@ -299,22 +445,43 @@
     display: none;
   }
 
+  .pageHead {
+    padding: 18px 0 14px;
+    gap: 16px;
+  }
+
   .title {
-    font-size: clamp(34px, 10vw, 44px);
+    font-size: clamp(28px, 8vw, 36px);
   }
 
   .scoreLine strong {
-    font-size: 64px;
+    font-size: 46px;
   }
 
   .actionsBar {
     align-items: flex-start;
+    gap: 8px;
+    padding: 6px 0 12px;
+  }
+
+  .textLink {
+    min-height: 40px;
+    overflow-wrap: anywhere;
+  }
+
+  .actionsBar > div:last-child {
+    width: 100%;
+    justify-content: space-between;
   }
 
   .navLinks {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 12px;
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .actionsBar select {
+    max-width: 58vw;
   }
 
   .dimTable {
@@ -340,7 +507,7 @@
   }
 
   .score {
-    font-size: 18px;
+    font-size: 16px;
   }
 
   .rankCol {

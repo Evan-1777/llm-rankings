@@ -1,16 +1,16 @@
 .toolbar {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 24px;
-  padding: 28px 0 18px;
-  border-bottom: 1px solid var(--rule);
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 16px 0 14px;
 }
 
 .picker {
   display: flex;
-  flex-direction: column;
-  gap: 7px;
+  align-items: center;
+  gap: 8px;
 }
 
 .pickerRow {
@@ -19,13 +19,15 @@
 }
 
 .pickerRow select {
-  width: 260px;
+  width: 240px;
+  min-height: 36px;
+  padding: 6px 10px;
 }
 
-.count {
+.modeNote {
+  margin-left: auto;
   font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.04em;
+  font-size: 11px;
   color: var(--ink-3);
   white-space: nowrap;
 }
@@ -34,6 +36,12 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.candidates button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .tableWrap {
@@ -50,13 +58,13 @@
 }
 
 .dimHead {
-  width: 220px;
+  width: clamp(130px, 16vw, 220px);
   padding: 18px 12px 18px 0;
-  border-bottom: 1px solid var(--ink);
+  border-bottom: 1px solid var(--rule);
   vertical-align: bottom;
   text-align: left;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 400;
   letter-spacing: 0.06em;
   color: var(--ink-3);
@@ -64,24 +72,44 @@
 
 .modelHead {
   width: auto;
-  padding: 18px 16px;
-  border-bottom: 1px solid var(--ink);
-  border-left: 1px solid var(--rule);
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--rule);
   vertical-align: top;
-  text-align: left;
+  text-align: right;
   font-weight: 400;
 }
 
 .modelHeadTop {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
+  align-items: center;
+  justify-content: flex-end;
   gap: 12px;
+  text-align: left;
+}
+
+.modelHeadTop button {
+  border-color: transparent;
+  color: var(--ink-3);
+}
+
+.modelHeadTop button:hover {
+  color: var(--signal);
+}
+
+.modelHeadTop .modelName {
+  display: flex;
+  white-space: pre;
+}
+
+.modelHeadTop .modelName span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .modelName {
-  font-size: 17px;
-  font-weight: 500;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
@@ -89,19 +117,30 @@
 
 .vendor {
   display: block;
-  margin-top: 5px;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  margin-top: 4px;
+  text-align: left;
+  font-size: 11px;
+  letter-spacing: 0.02em;
   color: var(--ink-3);
 }
 
-.modelScoreBlock {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 18px;
+.totals > * {
+  padding: 20px 16px;
+  border-bottom: 1px solid var(--rule);
+  text-align: right;
+}
+
+.totals > th {
+  padding-left: 0;
+  text-align: left;
+  font-size: 14px;
+}
+
+.totals .modelScore {
+  padding-right: calc(16px + var(--score-pad-x));
+  font-size: clamp(22px, 2.4vw, 34px);
+  color: var(--ink);
+  white-space: nowrap;
 }
 
 .modelScore {
@@ -114,7 +153,7 @@
 
 .modelScoreLabel {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 0.06em;
   color: var(--ink-3);
 }
@@ -129,9 +168,19 @@
 .tableFoot {
   padding-top: 12px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 0.03em;
   color: var(--ink-3);
+}
+
+.tableFoot summary {
+  cursor: pointer;
+  width: fit-content;
+  line-height: 2;
+}
+
+.tableFoot summary:hover {
+  color: var(--signal);
 }
 
 .rowHead {
@@ -143,26 +192,37 @@
 }
 
 .rowHeadInner {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
   font-size: 14px;
 }
 
-.weight {
+.zeroBadge {
+  margin-left: 6px;
+  padding: 1px 5px;
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  background: var(--surface);
   font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.04em;
+  font-size: 11px;
   color: var(--ink-3);
+  vertical-align: middle;
 }
 
 .valueCell {
   padding: 14px 16px;
   border-bottom: 1px solid var(--rule);
-  border-left: 1px solid var(--rule);
+  text-align: right;
   font-family: var(--font-mono);
   font-size: 16px;
   font-variant-numeric: tabular-nums;
+}
+
+.cardIdentity {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.removeBtn {
+  flex: none;
 }
 
 .cards {
@@ -179,19 +239,30 @@
   .toolbar {
     flex-direction: column;
     align-items: stretch;
-    gap: 14px;
-    padding: 22px 0 16px;
+    gap: 10px;
+    padding: 12px 0;
   }
 
   .pickerRow select {
     width: 100%;
+    min-width: 0;
+    min-height: 44px;
+  }
+
+  .picker select {
+    max-width: 100%;
+  }
+
+  .picker > div {
+    min-width: 0;
   }
 
   .pickerRow {
     width: 100%;
   }
 
-  .count {
+  .modeNote {
+    margin-left: 0;
     text-align: right;
   }
 
@@ -229,7 +300,8 @@
 
   .cardScore strong {
     font-family: var(--font-mono);
-    font-size: 40px;
+    color: var(--ink);
+    font-size: 36px;
     line-height: 0.9;
     font-weight: 500;
     letter-spacing: -0.04em;

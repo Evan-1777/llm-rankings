@@ -4,16 +4,17 @@ import { ApiError, api } from "../api/client";
 import type { RankingModel } from "../api/types";
 import { Button, IconButton } from "../components/Button";
 import { DimensionScore } from "../components/DimensionScore";
+import { EditionPrint } from "../components/EditionPrint";
 import { EditionSwitcher } from "../components/EditionSwitcher";
 import { Icon } from "../components/Icons";
-import { PageHeading } from "../components/PageHeading";
+import { ScoreTable } from "../components/ScoreTable";
 import { EmptyState, ErrorState, PageLoading } from "../components/States";
 import { useToast } from "../components/Toast";
 import ui from "../components/ui.module.css";
+import { splitAxisChipName } from "../domain/axisLayout";
 import { dimensionMax, formatEditionPolicySummary } from "../domain/ranking";
 import { useAsyncData } from "../hooks/useAsyncData";
 import { dimensionScoreRanges, displayScoreLabel, formatDisplayScore, scoreMax, scoreRange } from "../lib/scoreEmphasis";
-import { monthKicker } from "../lib/format";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
 import { useDisplayPreferences } from "../preferences/DisplayPreferences";
 import { useSession } from "../session/SessionProvider";
@@ -91,7 +92,7 @@ export function Compare() {
   } else if (error) {
     if (error instanceof ApiError && error.status === 404 && editionParam) {
       content = (
-        <EmptyState title="期次不存在或未公开" text="请切换其他已公开期次进行模型对比。">
+        <EmptyState title="期次不存在或未公开">
           <Button
             variant="primary"
             onClick={() => {
@@ -108,10 +109,10 @@ export function Compare() {
       content = <ErrorState error={error} onRetry={reload} />;
     }
   } else if (data?.edition == null) {
-    content = <EmptyState title="暂无可对比期次" text="管理员发布期次后即可对比模型。" />;
+    content = <EmptyState title="暂无可对比期次" />;
   } else if (models.length === 0) {
     content = (
-      <EmptyState title="尚无模型" text="管理员添加模型后即可进行对比。">
+      <EmptyState title="尚无模型">
         <Button variant="primary" onClick={() => window.location.assign(`/${editionQuery}`)}>
           返回排行
         </Button>
@@ -119,7 +120,7 @@ export function Compare() {
     );
   } else if (selected.length < 2) {
     content = (
-      <EmptyState title="选择至少两个模型" text="从上方加入模型，或回到排行勾选对比。">
+      <EmptyState title={selected.length ? "再选一个模型" : "选择至少两个模型"}>
         <div className={styles.candidates}>
           {available.slice(0, 8).map((model) => (
             <Button key={model.slug} compact onClick={() => add(model.slug)}>
@@ -131,47 +132,55 @@ export function Compare() {
     );
   } else if (dimensions.length === 0) {
     content = (
-      <EmptyState title="尚未设置维度权重" text="为维度设置大于 0 的权重后，对比表会展开维度得分。" />
+      <EmptyState title="暂无对比维度" />
     );
   } else {
     content = (
       <>
         <div className={styles.tableWrap}>
-          <table className={styles.table}>
-            <caption className="sr-only">模型对比</caption>
+          <ScoreTable className={styles.table} aria-label="模型对比">
             <thead>
               <tr>
                 <th scope="col" className={styles.dimHead}>
-                  维度 / 权重
+                  维度
                 </th>
-                {selected.map((model) => (
-                  <th scope="col" key={model.slug} className={styles.modelHead}>
-                    <div className={styles.modelHeadTop}>
-                      <Link to={`/models/${model.slug}${editionQuery}`} className={styles.modelName}>
-                        {model.name}
-                      </Link>
-                      <IconButton label={`移出对比：${model.name}`} onClick={() => remove(model.slug)}>
-                        <Icon name="close" size={13} />
-                      </IconButton>
-                    </div>
-                    <span className={styles.vendor}>{model.vendor || "—"}</span>
-                    <div className={styles.modelScoreBlock}>
-                      {scorePercentageMode ? <span className={styles.modelScoreLabel}>{compositeLabel}</span> : null}
-                      <div className={styles.modelScore}>
-                        {formatDisplayScore(model.score, displayMode, compositeRange, compositeMax)}
+                {selected.map((model) => {
+                  const { head, tail } = splitAxisChipName(model.name, 9);
+                  return (
+                    <th scope="col" key={model.slug} className={styles.modelHead}>
+                      <div className={styles.modelHeadTop}>
+                        <Link
+                          to={`/models/${model.slug}${editionQuery}`}
+                          className={styles.modelName}
+                          aria-label={model.name}
+                          title={model.name}
+                        >
+                          <span>{head}</span>{tail}
+                        </Link>
+                        <IconButton label={`移出对比：${model.name}`} onClick={() => remove(model.slug)}>
+                          <Icon name="close" size={13} />
+                        </IconButton>
                       </div>
-                    </div>
-                  </th>
-                ))}
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody>
+              <tr className={styles.totals}>
+                <th scope="row">{compositeLabel}</th>
+                {selected.map((model) => (
+                  <td key={model.slug} className={styles.modelScore}>
+                    {formatDisplayScore(model.score, displayMode, compositeRange, compositeMax)}
+                  </td>
+                ))}
+              </tr>
               {dimensions.map((dimension) => (
                 <tr key={dimension.id}>
                   <th scope="row" className={styles.rowHead}>
                     <div className={styles.rowHeadInner}>
-                      <span>{dimension.name}</span>
-                      <span className={styles.weight}>{dimension.weight}</span>
+                      {dimension.name}
+                      {dimension.weight === 0 ? <span className={styles.zeroBadge}>不计分</span> : null}
                     </div>
                   </th>
                   {selected.map((model) => (
@@ -183,6 +192,7 @@ export function Compare() {
                           value={model.scores[String(dimension.id)]}
                           range={scoreRanges.get(dimension.id)}
                           max={dimensionMaxima.get(dimension.id)}
+                          plain
                         />
                       )}
                     </td>
@@ -190,21 +200,24 @@ export function Compare() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </ScoreTable>
         </div>
-        <p className={styles.tableFoot}>{formatEditionPolicySummary(data?.edition)}，跳过维度不参与该维度名次</p>
+        <details className={styles.tableFoot}>
+          <summary>评分口径</summary>
+          <p>{formatEditionPolicySummary(data?.edition)}</p>
+        </details>
 
         <div className={styles.cards}>
           {selected.map((model) => (
             <article className={styles.card} key={model.slug}>
               <header className={styles.cardHead}>
-                <div>
+                <div className={styles.cardIdentity}>
                   <Link to={`/models/${model.slug}${editionQuery}`} className={styles.modelName}>
                     {model.name}
                   </Link>
                   <span className={styles.vendor}>{model.vendor || "—"}</span>
                 </div>
-                <IconButton label={`移出对比：${model.name}`} onClick={() => remove(model.slug)}>
+                <IconButton className={styles.removeBtn} label={`移出对比：${model.name}`} onClick={() => remove(model.slug)}>
                   <Icon name="close" size={13} />
                 </IconButton>
               </header>
@@ -221,7 +234,7 @@ export function Compare() {
                   <div key={dimension.id}>
                     <dt>
                       {dimension.name}
-                      <span className={styles.weight}>{dimension.weight}</span>
+                      {dimension.weight === 0 ? <span className={styles.zeroBadge}>不计分</span> : null}
                     </dt>
                     <dd>
                       {model.skips.includes(dimension.id) ? (
@@ -231,6 +244,7 @@ export function Compare() {
                           value={model.scores[String(dimension.id)]}
                           range={scoreRanges.get(dimension.id)}
                           max={dimensionMaxima.get(dimension.id)}
+                          plain
                         />
                       )}
                     </dd>
@@ -246,37 +260,32 @@ export function Compare() {
 
   return (
     <div className="shell page-enter">
-      <PageHeading kicker={monthKicker(session.now, "对比")} title="模型对比">
-        <div className={ui.stats}>
-          <div className={ui.statsTop}>
-            <span>{selected.length} 个模型</span>
-            <span>
-              维度 <strong className={ui.statStrong}>{dimensions.length}</strong>
-            </span>
-          </div>
-          <div className={ui.statsBottom}>
-            <span>权重合计 {data?.totalWeight ?? 0}</span>
-            <span>最多 4 个模型</span>
-          </div>
+      <header className="edition-head">
+        <h1>模型对比</h1>
+        <div className="edition-meta">
+          <span>{selected.length} / 4 模型</span>
+          <span>{dimensions.length} 维度</span>
         </div>
-      </PageHeading>
+        <EditionPrint />
+      </header>
 
       <div className={styles.toolbar}>
+        {session.editions.length > 1 ? (
+          <div className={styles.picker}>
+            <EditionSwitcher
+              hideLabel
+              editions={session.editions}
+              value={activeEditionSlug}
+              onChange={selectEdition}
+              showStatusTags={session.authenticated}
+            />
+          </div>
+        ) : null}
         <div className={styles.picker}>
-          <EditionSwitcher
-            editions={session.editions}
-            value={activeEditionSlug}
-            onChange={selectEdition}
-            showStatusTags={session.authenticated}
-          />
-        </div>
-        <div className={styles.picker}>
-          <label className={ui.label} htmlFor="compare-select">
-            加入模型
-          </label>
           <div className={styles.pickerRow}>
             <select
               id="compare-select"
+              aria-label="加入模型"
               className={ui.select}
               value={candidate}
               onChange={(event) => setCandidate(event.target.value)}
@@ -294,11 +303,7 @@ export function Compare() {
             </Button>
           </div>
         </div>
-        <p className={styles.count}>
-          {selected.length} / 4
-          {selected.length >= 4 ? " · 已达上限" : ""}
-          {scorePercentageMode ? ` · 百分比 · ${percentageNote}` : ""}
-        </p>
+        {scorePercentageMode ? <p className={styles.modeNote}>{percentageNote}</p> : null}
       </div>
 
       {content}

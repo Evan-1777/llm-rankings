@@ -9,7 +9,6 @@ import { Icon } from "../components/Icons";
 import { PageHeading } from "../components/PageHeading";
 import { EmptyState, ErrorState, PageLoading } from "../components/States";
 import { useToast } from "../components/Toast";
-import ui from "../components/ui.module.css";
 import {
   collectAxisChanges,
   commitAxisChange,
@@ -506,17 +505,28 @@ export function DimensionAxis() {
           </div>
         </div>
 
-        <PageHeading kicker={kicker} title={dimension.name}>
-          <div className={ui.stats}>
-            <div className={ui.statsTop}>
-              <span>
-                <strong className={ui.statStrong}>{axisState.order.length}</strong> 已入轴
-              </span>
-              <span>{unratedModels.length} 未评分</span>
+        <PageHeading
+          kicker={kicker}
+          title={dimension.name}
+          className={styles.pageHead}
+          titleClassName={styles.title}
+        >
+          <div className="masthead-ledger" aria-label="维度入轴概览">
+            <div>
+              <span>已入轴</span>
+              <strong>{axisState.order.length}</strong>
             </div>
-            <div className={ui.statsBottom}>
-              <span>{skippedModels.length} 已跳过</span>
-              <span>{models.length} 个模型</span>
+            <div>
+              <span>未评分</span>
+              <strong>{unratedModels.length}</strong>
+            </div>
+            <div>
+              <span>已跳过</span>
+              <strong>{skippedModels.length}</strong>
+            </div>
+            <div>
+              <span>模型总数</span>
+              <strong>{models.length}</strong>
             </div>
           </div>
         </PageHeading>
@@ -761,7 +771,7 @@ export function DimensionAxis() {
         </div>
       ) : null}
 
-      <div className={ui.editBar} role="region" aria-label="标尺轴保存栏">
+      <div className={styles.editBar} role="region" aria-label="标尺轴保存栏">
         <div className={`shell ${styles.editBarInner}`}>
           <div className={styles.editStatus} aria-live="polite">
             <span className={styles.editCount}>

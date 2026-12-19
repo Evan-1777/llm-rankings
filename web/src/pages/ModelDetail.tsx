@@ -8,6 +8,7 @@ import { EditionSwitcher } from "../components/EditionSwitcher";
 import { Icon } from "../components/Icons";
 import { PageHeading } from "../components/PageHeading";
 import { ScoreDialog } from "../components/ScoreDialog";
+import { ScoreTable } from "../components/ScoreTable";
 import { EmptyState, ErrorState, PageLoading } from "../components/States";
 import ui from "../components/ui.module.css";
 import { dimensionMax, dimensionRanks, formatEditionPolicySummary } from "../domain/ranking";
@@ -43,7 +44,7 @@ export function ModelDetail() {
   const editionParam = params.get("edition")?.trim() || undefined;
   const navigate = useNavigate();
   const session = useSession();
-  const { dimensionScoreEmphasis, scorePercentageMode, scorePercentageMaxMode } = useDisplayPreferences();
+  const { scorePercentageMode, scorePercentageMaxMode } = useDisplayPreferences();
   const displayMode = useMemo(
     () => ({ percentage: scorePercentageMode, maxShare: scorePercentageMaxMode }),
     [scorePercentageMode, scorePercentageMaxMode],
@@ -97,8 +98,7 @@ export function ModelDetail() {
   if (error instanceof ApiError && error.status === 404) {
     return (
       <div className="shell page-enter">
-        <PageHeading kicker="模型详情" title="模型不存在" />
-        <EmptyState title="没有找到这个模型" text="链接可能已经失效，或模型已被移除。">
+        <EmptyState title="模型不存在">
           <Button variant="primary" onClick={() => navigate("/")}>
             返回排行
           </Button>
@@ -110,7 +110,6 @@ export function ModelDetail() {
   if (error || !data) {
     return (
       <div className="shell page-enter">
-        <PageHeading kicker="模型详情" title="模型详情" />
         <ErrorState error={error} onRetry={reload} />
       </div>
     );
@@ -137,8 +136,9 @@ export function ModelDetail() {
   return (
     <div className="shell page-enter">
       <PageHeading
-        kicker={`${detail.vendor || "模型"} / 模型详情${detail.edition ? ` · ${detail.edition.name}` : ""}`}
+        kicker={detail.vendor || "模型"}
         title={detail.name}
+        className={styles.pageHead}
         titleClassName={styles.title}
       >
         <div className={styles.headSide}>
@@ -167,11 +167,11 @@ export function ModelDetail() {
         <div className={styles.navLinks}>
           <Link to={activeEditionSlug ? `/?edition=${encodeURIComponent(activeEditionSlug)}` : "/"} className={styles.textLink}>
             <Icon name="arrowLeft" size={14} />
-            返回排行
+            排行
           </Link>
           {nextModel ? (
-            <Link to={`/models/${nextModel.slug}${editionQuery}`} className={styles.textLink}>
-              下一个模型：{nextModel.name}
+            <Link to={`/models/${nextModel.slug}${editionQuery}`} className={styles.textLink} aria-label={`下一个模型：${nextModel.name}`}>
+              {nextModel.name}
               <Icon name="arrowRight" size={14} />
             </Link>
           ) : null}
@@ -179,6 +179,7 @@ export function ModelDetail() {
         <div className={ui.actions}>
           {detail.editions.length > 1 ? (
             <EditionSwitcher
+              hideLabel
               editions={detail.editions}
               value={activeEditionSlug}
               onChange={selectEdition}
@@ -226,30 +227,35 @@ export function ModelDetail() {
         <>
           <div className={ui.sectionHead}>
             <p className={ui.sectionLabel}>维度得分</p>
-            <span className={`${styles.sectionNotes} ${styles.hideMobile}`}>
+            <div className={styles.sectionNotes}>
               <span className={ui.sectionMeta}>
                 {scorePercentageMode
                   ? scorePercentageMaxMode
-                    ? "最高分占比 / 100% = 同项最高分 / 相对条越强越长"
-                    : "相对强度 / 100% = 最强，1% = 最弱 / 相对条越强越长"
-                  : "相对条按最高分归一 / 名次按同维度已评分模型"}
-                {` / ${formatEditionPolicySummary(detail.edition)}`}
+                    ? "最高分占比"
+                    : "相对强度"
+                  : "实际分值"}
               </span>
-              {dimensionScoreEmphasis ? (
-                <span className={ui.legend}>
-                  <span className={`${ui.legendSwatch} ${ui.legendLow}`} aria-hidden="true" />
-                  低分红 <span aria-hidden="true">→</span>
-                  <span className={`${ui.legendSwatch} ${ui.legendHigh}`} aria-hidden="true" />
-                  高分蓝
-                </span>
-              ) : null}
-            </span>
+              <details className={styles.policyDetails}>
+                <summary className={styles.policySummary}>口径</summary>
+                <div className={styles.policyPopover}>
+                  <p>
+                    {scorePercentageMode
+                      ? scorePercentageMaxMode
+                        ? "100% = 同项最高分"
+                        : "100% = 最强，1% = 最弱"
+                      : "名次按同维度已评分模型"}
+                  </p>
+                  <p>{formatEditionPolicySummary(detail.edition)}</p>
+                  <p className={styles.hideMobile}>实心圆点标出当前得分，灰点标出其他模型。</p>
+                </div>
+              </details>
+            </div>
           </div>
 
           {numericDimensions.length === 0 && textDimensions.length === 0 ? (
             <EmptyState
-              title="尚未设置维度权重"
-              text={session.authenticated ? "为维度设置大于 0 的权重后，模型评分会在这里展开。" : "管理员尚未启用任何维度。"}
+              title={session.authenticated ? "尚未设置维度权重" : "暂无评分维度"}
+              text={session.authenticated ? "至少一个维度的权重需大于 0。" : undefined}
             >
               {session.authenticated ? (
                 <Button
@@ -268,12 +274,10 @@ export function ModelDetail() {
         <>
           {numericDimensions.length > 0 ? (
             <div className={styles.tableWrap}>
-              <table className={styles.dimTable}>
-                <caption className="sr-only">{detail.name} 的维度得分与同维度排名</caption>
+              <ScoreTable className={styles.dimTable} aria-label={`${detail.name} 的维度得分与同维度排名`}>
                 <thead>
                   <tr>
                     <th scope="col">维度</th>
-                    <th scope="col">权重</th>
                     <th scope="col" className={styles.num}>
                       {displayScoreLabel(displayMode, "得分", "强度", "占比")}
                     </th>
@@ -281,25 +285,29 @@ export function ModelDetail() {
                       维度排名
                     </th>
                     <th scope="col" className={styles.barCol}>
-                      相对
+                      得分分布
                     </th>
                   </tr>
                 </thead>
                 <tbody>
                   {numericDimensions.map((dimension) => {
                     const max = dimensionMax(displayModels, dimension.id);
+                    const range = scoreRanges.get(dimension.id);
+                    const hasScale = scorePercentageMode && !scorePercentageMaxMode ? range != null : max > 0;
                     const ranked = ranksByDimension.get(dimension.id);
                     const rank = ranked?.get(detail.slug) ?? null;
                     const skipped = detail.skips.includes(dimension.id);
                     return (
                       <tr key={dimension.id}>
-                        <td className={styles.dimName}>{dimension.name}</td>
-                        <td className={styles.weight}>{dimension.weight}</td>
+                        <td className={styles.dimName}>
+                          <span>{dimension.name}</span>
+                          {dimension.weight === 0 ? <span className={styles.zeroBadge}>不计分</span> : null}
+                        </td>
                         <td className={`${styles.score} ${styles.num}`}>
                           {skipped ? (
                             <span className={ui.skip}>Skip</span>
                           ) : (
-                            <DimensionScore value={dimension.value} range={scoreRanges.get(dimension.id)} max={max} />
+                            <DimensionScore value={dimension.value} range={range} max={max} plain />
                           )}
                         </td>
                         <td className={`${styles.rankCell} ${styles.num}`}>
@@ -313,20 +321,49 @@ export function ModelDetail() {
                           )}
                         </td>
                         <td className={styles.barCol}>
-                          <span className={styles.barTrack} aria-hidden="true">
-                            <span
-                              className={styles.barFill}
-                              style={{
-                                width: `${barPercent(dimension.value, displayMode, scoreRanges.get(dimension.id), max)}%`,
-                              }}
-                            />
-                          </span>
+                          {(() => {
+                            const peerPositions: { slug: string; left: number }[] = [];
+                            const allPositions: number[] = [];
+                            if (hasScale) {
+                              for (const model of ordered) {
+                                const value = model.scores[dimension.id];
+                                if (value == null || model.skips.includes(dimension.id)) continue;
+                                const left = Math.max(0, Math.min(100, barPercent(value, displayMode, range, max)));
+                                allPositions.push(left);
+                                if (model.slug !== detail.slug) {
+                                  peerPositions.push({ slug: model.slug, left });
+                                }
+                              }
+                            }
+                            const currentLeft =
+                              hasScale && !skipped && dimension.value != null
+                                ? Math.max(0, Math.min(100, barPercent(dimension.value, displayMode, range, max)))
+                                : null;
+                            const spanMin = allPositions.length >= 2 ? Math.min(...allPositions) : null;
+                            const spanMax = allPositions.length >= 2 ? Math.max(...allPositions) : null;
+                            return (
+                              <span className={styles.barTrack} aria-hidden="true">
+                                {spanMin != null && spanMax != null && spanMax > spanMin ? (
+                                  <span
+                                    className={styles.barSpan}
+                                    style={{ left: `${spanMin}%`, width: `${spanMax - spanMin}%` }}
+                                  />
+                                ) : null}
+                                {peerPositions.map((peer) => (
+                                  <span key={peer.slug} className={styles.peer} style={{ left: `${peer.left}%` }} />
+                                ))}
+                                {currentLeft != null ? (
+                                  <span className={styles.currentDot} style={{ left: `${currentLeft}%` }} />
+                                ) : null}
+                              </span>
+                            );
+                          })()}
                         </td>
                       </tr>
                     );
-                      })}
+                  })}
                 </tbody>
-              </table>
+              </ScoreTable>
             </div>
           ) : null}
 
@@ -340,7 +377,6 @@ export function ModelDetail() {
                   <article className={styles.textRow} key={dimension.id}>
                     <div className={styles.textHead}>
                       <span className={styles.textName}>{dimension.name}</span>
-                      <span className={styles.weight}>权重 {dimension.weight}</span>
                     </div>
                     <p className={styles.textContent}>{dimension.text?.trim() ? dimension.text : "—"}</p>
                   </article>

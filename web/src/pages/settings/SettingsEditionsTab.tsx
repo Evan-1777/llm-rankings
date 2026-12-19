@@ -3,7 +3,6 @@ import type { EditionSummary } from "../../api/types";
 import { Button, IconButton } from "../../components/Button";
 import { Icon } from "../../components/Icons";
 import { EmptyState } from "../../components/States";
-import ui from "../../components/ui.module.css";
 import { formatEditionPolicySummary } from "../../domain/ranking";
 import type { OrderDragScope } from "../../hooks/useOrderDrag";
 import styles from "../Settings.module.css";
@@ -59,12 +58,12 @@ export function SettingsEditionsTab({
     <section role="tabpanel" id="panel-editions" aria-labelledby="tab-editions" className={styles.panel}>
       <div className={styles.panelHead}>
         <div className={styles.panelIntro}>
-          <p className={ui.sectionLabel}>期次</p>
-          <span className={ui.sectionMeta}>
-            {editions.filter((e) => e.published).length} 公开 / {editions.filter((e) => !e.published).length} 草稿
+          <p className={styles.sectionLabel}>期次</p>
+          <span className={styles.sectionMeta}>
+            {editions.filter((e) => e.published).length} 公开 · {editions.filter((e) => !e.published).length} 草稿
           </span>
         </div>
-        <Button variant="primary" onClick={onNew}>
+        <Button variant="primary" className={styles.primaryBtn} onClick={onNew}>
           <Icon name="plus" size={14} />
           新建期次
         </Button>
@@ -114,9 +113,18 @@ export function SettingsEditionsTab({
                   <span className={styles.handleIndex}>{String(index + 1).padStart(2, "0")}</span>
                 </button>
                 <div className={styles.nameBlock}>
-                  <span className={styles.itemName}>{edition.name}</span>
-                  <span className={styles.policyMeta}>{formatEditionPolicySummary(edition)}</span>
-                  {edition.rankingNotes.trim() ? <span className={styles.itemMeta}>含榜单备注</span> : null}
+                  <span className={styles.nameLine}>
+                    <span className={styles.itemName}>{edition.name}</span>
+                    {edition.isDefault && edition.published ? (
+                      <span className={styles.leadDiamond} aria-hidden="true" />
+                    ) : null}
+                  </span>
+                  <span className={styles.policyMeta}>
+                    <span className={styles.policyRule}>{formatEditionPolicySummary(edition)}</span>
+                    {edition.rankingNotes.trim() ? (
+                      <span className={styles.policyNote}>· 含榜单备注</span>
+                    ) : null}
+                  </span>
                 </div>
                 <span className={styles.slug}>{edition.slug}</span>
                 <span className={styles.scoreCount}>
@@ -124,24 +132,20 @@ export function SettingsEditionsTab({
                 </span>
                 <span className={styles.status}>
                   {edition.published ? (
-                    <span className={styles.statusLive}>公开</span>
+                    <span className={`${styles.statusTag} ${styles.statusLive}`}>公开</span>
                   ) : (
                     <span className={`${styles.statusTag} ${styles.statusIdle}`}>草稿</span>
                   )}
                   {edition.isDefault ? (
-                    <span className={styles.statusTag} style={{ marginLeft: 6 }}>
-                      默认
-                    </span>
+                    <span className={`${styles.statusTag} ${styles.statusAccent}`}>默认</span>
                   ) : isAutoDefault ? (
-                    <span className={`${styles.statusTag} ${styles.statusIdle}`} style={{ marginLeft: 6 }}>
-                      自动默认
-                    </span>
+                    <span className={`${styles.statusTag} ${styles.statusIdle}`}>自动默认</span>
                   ) : null}
                 </span>
                 <div className={styles.rowActions}>
                   <button
                     type="button"
-                    className={`${styles.editionActionText} ${edition.published ? styles.editionActionActive : ""}`}
+                    className={styles.editionActionText}
                     onClick={() => onTogglePublished(edition)}
                   >
                     {edition.published ? "撤回草稿" : "公开"}
@@ -149,7 +153,7 @@ export function SettingsEditionsTab({
                   <button
                     type="button"
                     disabled={!edition.published}
-                    className={`${styles.editionActionText} ${edition.isDefault ? styles.editionActionActive : ""}`}
+                    className={`${styles.editionActionText} ${edition.isDefault ? styles.editionActionAccent : ""}`}
                     onClick={() => onToggleDefault(edition)}
                   >
                     {edition.isDefault ? "取消默认" : "设为默认"}
@@ -157,10 +161,10 @@ export function SettingsEditionsTab({
                   <button type="button" className={styles.editionActionText} onClick={() => onCopy(edition)}>
                     复制
                   </button>
-                  <IconButton label={`编辑期次：${edition.name}`} onClick={() => onEdit(edition)}>
+                  <IconButton className={styles.iconAction} label={`编辑期次：${edition.name}`} onClick={() => onEdit(edition)}>
                     <Icon name="edit" />
                   </IconButton>
-                  <IconButton label={`删除期次：${edition.name}`} danger onClick={() => onDelete(edition)}>
+                  <IconButton className={styles.iconAction} label={`删除期次：${edition.name}`} danger onClick={() => onDelete(edition)}>
                     <Icon name="trash" />
                   </IconButton>
                 </div>

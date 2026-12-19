@@ -19,6 +19,7 @@ import { DisplayPreferencesProvider, useDisplayPreferences } from "./preferences
 import { Rankings } from "./pages/Rankings";
 import { RequireAdmin } from "./session/RequireAdmin";
 import { SessionProvider, useSession } from "./session/SessionProvider";
+import "./styles/public.css";
 import styles from "./App.module.css";
 
 const Compare = lazy(() => import("./pages/Compare").then((m) => ({ default: m.Compare })));
@@ -54,6 +55,14 @@ function RootLayout() {
   const { maintenanceMode, loading: displayLoading } = useDisplayPreferences();
   const { authenticated, loading: sessionLoading } = useSession();
   const isLogin = location.pathname === "/login";
+  const isPublic =
+    location.pathname === "/" ||
+    location.pathname.startsWith("/models/") ||
+    location.pathname === "/compare" ||
+    location.pathname === "/settings" ||
+    location.pathname === "/workbench" ||
+    location.pathname.startsWith("/workbench/") ||
+    (import.meta.env.DEV && location.pathname.startsWith("/__demo/"));
 
   if (!isLogin && displayLoading) return <BootLoading />;
   if (maintenanceMode && !isLogin) {
@@ -68,7 +77,7 @@ function RootLayout() {
   }
 
   return (
-    <>
+    <div data-surface={isPublic ? "public" : undefined}>
       <a className="skip-link" href="#main">
         跳到主要内容
       </a>
@@ -77,7 +86,7 @@ function RootLayout() {
         <ScrollToTop />
         <Outlet />
       </main>
-    </>
+    </div>
   );
 }
 
@@ -113,6 +122,18 @@ function RouteError() {
   );
 }
 
+const demoRoutes = import.meta.env.DEV
+  ? [
+      { path: "/__demo/board", element: <Rankings /> },
+      { path: "/__demo/axis", element: <Rankings /> },
+      { path: "/__demo/detail/:slug", element: <LazyPage><ModelDetail /></LazyPage> },
+      { path: "/__demo/compare", element: <LazyPage><Compare /></LazyPage> },
+      { path: "/__demo/settings", element: <LazyPage><Settings /></LazyPage> },
+      { path: "/__demo/workbench", element: <LazyPage><Workbench /></LazyPage> },
+      { path: "/__demo/workbench/dimensions/:dimensionId", element: <LazyPage><DimensionAxis /></LazyPage> },
+    ]
+  : [];
+
 const router = createBrowserRouter([
   {
     element: <RootLayout />,
@@ -126,6 +147,7 @@ const router = createBrowserRouter([
       { path: "/models/:slug", element: <LazyPage><ModelDetail /></LazyPage> },
       { path: "/compare", element: <LazyPage><Compare /></LazyPage> },
       { path: "/login", element: <LazyPage><Login /></LazyPage> },
+      ...demoRoutes,
       {
         path: "/workbench",
         element: (

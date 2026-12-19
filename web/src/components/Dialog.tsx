@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Icon } from "./Icons";
 import { IconButton } from "./Button";
 import ui from "./ui.module.css";
@@ -15,15 +15,7 @@ interface DialogProps {
 
 export function Dialog({ open, onRequestClose, labelledBy, width = "default", children }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
-  const restoreFocus = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    restoreFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    return () => restoreFocus.current?.focus();
-  }, [open]);
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
     if (open && !dialog.open) {
@@ -34,9 +26,12 @@ export function Dialog({ open, onRequestClose, labelledBy, width = "default", ch
           dialog.querySelector<HTMLElement>("input, textarea, select, button, a[href]");
         target?.focus();
       });
-      return () => window.cancelAnimationFrame(frame);
+      return () => {
+        window.cancelAnimationFrame(frame);
+        // Closing before React detaches the dialog restores native focus to its opener.
+        dialog.close();
+      };
     }
-    if (!open && dialog.open) dialog.close();
   }, [open]);
 
   useEffect(() => {

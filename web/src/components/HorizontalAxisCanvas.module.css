@@ -1,6 +1,7 @@
 .canvasWrap {
-  border-top: 1px solid var(--ink);
-  border-bottom: 1px solid var(--ink);
+  border: 1px solid var(--rule);
+  border-top: 2px solid var(--ink);
+  border-radius: 0 0 6px 6px;
   background: var(--surface);
   margin-top: 20px;
 }
@@ -10,9 +11,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 14px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--rule);
-  background: var(--paper);
+  background: color-mix(in srgb, var(--hover) 45%, var(--surface));
   flex-wrap: wrap;
 }
 
@@ -21,17 +22,18 @@
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  font-family: var(--font-mono);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--ink-2);
 }
 
 .zoomBadge {
-  padding: 2px 6px;
+  padding: 2px 7px;
   border: 1px solid var(--rule);
+  border-radius: 3px;
   background: var(--surface);
   font-size: 11px;
+  font-weight: 500;
   color: var(--ink);
 }
 
@@ -53,18 +55,19 @@
   justify-content: center;
   min-width: 30px;
   min-height: 30px;
-  padding: 4px 8px;
+  padding: 4px 9px;
   border: 1px solid var(--rule);
-  background: var(--surface);
-  font-family: var(--font-mono);
+  border-radius: 4px;
+  background: var(--paper);
   font-size: 12px;
-  color: var(--ink);
+  color: var(--ink-2);
   transition: border-color 120ms var(--ease), background-color 120ms var(--ease), color 120ms var(--ease);
 }
 
 .viewBtn:hover:not(:disabled) {
   border-color: var(--ink);
-  background: var(--hover);
+  background: var(--surface);
+  color: var(--ink);
 }
 
 .viewBtn:disabled {
@@ -72,9 +75,10 @@
 }
 
 .viewBtnActive {
-  border-color: var(--signal);
+  border-color: color-mix(in srgb, var(--signal) 48%, transparent);
   color: var(--signal);
   background: var(--signal-soft);
+  font-weight: 500;
 }
 
 .canvasShell {
@@ -102,10 +106,10 @@
   transform: translateX(-50%);
   height: 18px;
   line-height: 18px;
-  padding: 0 3px;
+  padding: 0 4px;
+  border-radius: 2px;
   background: var(--surface);
-  font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
   color: var(--ink-3);
   white-space: nowrap;
@@ -114,7 +118,7 @@
 
 .pctItemFocus {
   color: var(--signal);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .pctItemDimmed {
@@ -131,7 +135,8 @@
   padding: 0 7px;
   border: 1px solid var(--rule);
   border-left-width: 2px;
-  background: #ffffff;
+  border-radius: 3px;
+  background: var(--paper);
   color: var(--ink);
   font-size: 12px;
   cursor: grab;
@@ -145,13 +150,14 @@
 
 .nodeChip:hover {
   border-color: var(--ink);
+  background: var(--surface);
   z-index: 6;
 }
 
 .nodeSelected {
   border-color: var(--ink);
   border-left-width: 3px;
-  background: var(--paper);
+  background: var(--surface);
   z-index: 7;
 }
 
@@ -162,14 +168,14 @@
 
 .nodeHighlighted {
   border-color: var(--signal);
-  background: color-mix(in srgb, var(--signal) 8%, #ffffff);
+  background: color-mix(in srgb, var(--signal) 8%, var(--surface));
   z-index: 8;
 }
 
 .nodeDragging {
   cursor: grabbing;
   border-color: var(--signal);
-  background: #ffffff;
+  background: var(--surface);
   z-index: 12;
 }
 
@@ -179,14 +185,13 @@
 
 .nodeTag {
   flex: none;
-  font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
+  font-weight: 500;
   color: var(--signal);
 }
 
 .nodeScore {
   flex: none;
-  font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -201,10 +206,10 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 3px 8px;
+  padding: 4px 10px;
+  border-radius: 4px;
   background: var(--ink);
   color: var(--paper);
-  font-family: var(--font-mono);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -219,10 +224,12 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 8px;
+  padding: 3px 9px;
   border: 1px solid var(--rule);
-  background: var(--surface);
+  border-radius: 4px;
+  background: var(--paper);
   color: var(--ink-2);
+  font-size: 12px;
 }
 
 .edgePill:hover {
@@ -235,8 +242,9 @@
   left: 50%;
   top: 42%;
   transform: translate(-50%, -50%);
-  padding: 8px 14px;
+  padding: 10px 16px;
   border: 1px dashed var(--rule);
+  border-radius: 4px;
   background: var(--paper);
   color: var(--ink-3);
   font-size: 12px;
@@ -251,7 +259,7 @@
   .viewBtn {
     min-width: 34px;
     min-height: 34px;
-    padding: 4px;
+    padding: 4px 6px;
   }
 
   .edgePill {

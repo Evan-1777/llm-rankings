@@ -15,6 +15,11 @@
   transition: background-color 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease);
 }
 
+:global([data-surface="public"]) .btn,
+:global([data-surface="public"]) .iconBtn {
+  border-radius: 4px;
+}
+
 .btn:hover:not(:disabled) {
   background: var(--ink);
   color: var(--paper);
@@ -422,14 +427,14 @@
 
 .sectionLabel {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.14em;
   color: var(--ink-2);
 }
 
 .sectionMeta {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.04em;
   color: var(--ink-3);
 }
@@ -472,14 +477,18 @@
 .tag {
   display: inline-flex;
   align-items: center;
-  height: 16px;
-  padding: 0 4px;
+  height: 18px;
+  padding: 0 5px;
   border: 1px solid currentColor;
   color: var(--signal);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1;
   letter-spacing: 0.02em;
+}
+
+:global([data-surface="public"]) .tag {
+  border-radius: 3px;
 }
 
 .state {
@@ -644,7 +653,11 @@
   color: var(--signal);
   background: var(--signal-soft);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
+}
+
+:global([data-surface="public"]) .draftBadge {
+  border-radius: 3px;
 }
 
 .editBar {

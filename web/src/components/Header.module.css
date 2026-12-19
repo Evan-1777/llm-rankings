@@ -6,6 +6,41 @@
   border-bottom: 1px solid var(--ink);
 }
 
+:global([data-surface="public"]) .header {
+  border-bottom-color: var(--rule);
+  background-image: var(--stock);
+}
+
+:global([data-surface="public"]) .wordmark {
+  font-family: var(--font-editorial);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -.025em;
+}
+
+:global([data-surface="public"]) .nav:has(.link:only-child) {
+  margin-left: auto;
+}
+
+:global([data-surface="public"]) .active {
+  color: var(--signal);
+  border-color: var(--vermilion);
+}
+
+:global([data-surface="public"]) .session:empty {
+  display: none;
+}
+
+:global([data-surface="public"]) .session {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+
+:global([data-surface="public"]) .adminMark {
+  transform: rotate(45deg);
+  background: var(--vermilion);
+}
+
 .inner {
   display: flex;
   align-items: center;
@@ -129,6 +164,10 @@
     gap: 18px;
   }
 
+  :global([data-surface="public"]) .inner {
+    height: 52px;
+  }
+
   .mark {
     width: 28px;
     height: 28px;
@@ -153,6 +192,11 @@
 }
 
 @media (max-width: 480px) {
+  :global([data-surface="public"]) .brand:has(+ .nav > .link:only-child) .wordmark {
+    display: block;
+    font-size: 17px;
+  }
+
   .wordmark {
     display: none;
   }
@@ -166,6 +210,6 @@
   }
 
   .admin {
-    font-size: 10px;
+    font-size: 11px;
   }
 }

@@ -35,6 +35,28 @@
   font-size: 10px;
 }
 
+:global([data-surface="public"]) .label {
+  font-size: 12px;
+}
+
+:global([data-surface="public"]) .select {
+  background: var(--paper);
+}
+
+:global([data-surface="public"]) .defaultTag {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 3px;
+  border-color: color-mix(in srgb, var(--signal) 34%, transparent);
+  background: var(--signal-soft);
+  color: var(--signal);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+}
+
 @media (max-width: 960px) {
   .select {
     min-height: 44px;

@@ -1,9 +1,10 @@
 .panel {
   margin-top: 16px;
-  border: 1px solid var(--ink);
-  border-top-width: 2px;
+  border: 1px solid var(--rule);
+  border-top: 2px solid var(--signal);
+  border-radius: 0 0 6px 6px;
   background: var(--surface);
-  padding: 14px 16px;
+  padding: 16px 20px;
   scroll-margin-bottom: 96px;
 }
 
@@ -26,15 +27,21 @@
 }
 
 .rank {
-  font-family: var(--font-mono);
-  font-size: 13px;
+  font-family: var(--font-editorial);
+  font-style: italic;
+  font-size: 20px;
+  line-height: 1;
   font-weight: 600;
-  color: var(--ink-2);
+  color: var(--signal);
+  font-variant-numeric: lining-nums tabular-nums;
 }
 
 .name {
-  font-size: 16px;
+  font-family: var(--font-editorial);
+  font-size: 19px;
   font-weight: 600;
+  line-height: 1.2;
+  color: var(--ink);
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -45,16 +52,19 @@
 }
 
 .badge {
-  padding: 2px 6px;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
   border: 1px solid var(--rule);
-  background: var(--paper);
-  font-family: var(--font-mono);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--hover) 70%, var(--surface));
   font-size: 11px;
   color: var(--ink-2);
 }
 
 .badgeAnchor {
-  border-color: var(--signal);
+  border-color: color-mix(in srgb, var(--signal) 38%, transparent);
   color: var(--signal);
   background: var(--signal-soft);
 }
@@ -66,37 +76,53 @@
   flex-wrap: wrap;
 }
 
+.actions :global(button) {
+  border-radius: 4px;
+  border-color: var(--rule);
+  background: var(--paper);
+}
+
+.actions :global(button:hover:not(:disabled)) {
+  border-color: var(--ink);
+  background: var(--surface);
+  color: var(--ink);
+}
+
 .anchorBtn {
-  min-height: 32px;
-  padding: 4px 10px;
+  min-height: 30px;
+  padding: 0 12px;
   border: 1px solid var(--rule);
+  border-radius: 4px;
   background: var(--paper);
   font-size: 12px;
+  color: var(--ink-2);
   scroll-margin-bottom: 96px;
   transition: border-color 120ms var(--ease), background-color 120ms var(--ease), color 120ms var(--ease);
 }
 
 .anchorBtn:hover:not(:disabled) {
   border-color: var(--ink);
+  color: var(--ink);
 }
 
 .anchorBtnActive {
   border-color: var(--signal);
   background: var(--signal);
-  color: var(--paper);
+  color: var(--surface);
 }
 
 .controls {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
-  margin-top: 12px;
+  margin-top: 14px;
 }
 
 .controlGroup {
   border: 1px solid var(--rule);
+  border-radius: 4px;
   background: var(--paper);
-  padding: 10px 12px;
+  padding: 12px 14px;
 }
 
 .controlHead {
@@ -104,12 +130,13 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 
 .controlTitle {
   font-size: 12px;
   font-weight: 600;
+  color: var(--ink);
 }
 
 .controlHeadMeta {
@@ -120,18 +147,17 @@
 }
 
 .pctBadge {
-  padding: 1px 6px;
+  padding: 2px 7px;
   border: 1px solid var(--rule);
+  border-radius: 3px;
   background: var(--surface);
-  font-family: var(--font-mono);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  color: var(--ink);
+  color: var(--ink-2);
   white-space: nowrap;
 }
 
 .controlHint {
-  font-family: var(--font-mono);
   font-size: 11px;
   color: var(--ink-3);
   overflow: hidden;
@@ -150,15 +176,18 @@
   min-height: 34px;
   padding: 0 8px;
   border: 1px solid var(--rule);
+  border-radius: 4px;
   background: var(--surface);
-  font-family: var(--font-mono);
   font-size: 12px;
+  color: var(--ink-2);
   scroll-margin-bottom: 96px;
+  transition: border-color 120ms var(--ease), background-color 120ms var(--ease), color 120ms var(--ease);
 }
 
 .stepBtn:hover:not(:disabled) {
   border-color: var(--ink);
   background: var(--hover);
+  color: var(--ink);
 }
 
 .stepBtn:disabled {
@@ -166,47 +195,50 @@
 }
 
 .numInput {
-  width: 78px;
+  width: 82px;
   height: 34px;
   border: 1px solid var(--rule);
-  background: #ffffff;
+  border-radius: 4px;
+  background: var(--surface);
   text-align: center;
-  font-family: var(--font-mono);
   font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
   font-variant-numeric: tabular-nums;
   scroll-margin-bottom: 96px;
 }
 
 .numInput:focus {
-  border-color: var(--ink);
+  border-color: var(--signal);
   outline: none;
 }
 
 .numInput[aria-invalid="true"] {
   border-color: var(--signal);
   color: var(--signal);
+  background: var(--signal-soft);
 }
 
 .emptyDelta {
   height: 34px;
   display: flex;
   align-items: center;
-  font-family: var(--font-mono);
   font-size: 13px;
   color: var(--ink-3);
 }
 
 .rippleNote {
-  margin-top: 6px;
-  font-family: var(--font-mono);
+  margin-top: 8px;
   font-size: 11px;
   color: var(--ink-3);
 }
 
 .errorBanner {
-  margin-top: 10px;
-  padding: 6px 10px;
-  border-left: 2px solid var(--signal);
+  margin-top: 12px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--signal) 34%, transparent);
+  border-left: 3px solid var(--signal);
+  border-radius: 4px;
   background: var(--signal-soft);
   color: var(--signal);
   font-size: 12px;

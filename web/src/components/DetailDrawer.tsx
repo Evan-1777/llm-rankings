@@ -84,7 +84,7 @@ export function DetailDrawer({ target, rows, imputation, onClose }: DetailDrawer
                 />
               </span>
               <span className={styles.rankNum}>
-                <DimensionScore value={row.scores[String(dimension.id)]} range={range} max={max} />
+                <DimensionScore value={row.scores[String(dimension.id)]} range={range} max={max} plain />
               </span>
             </li>
           ))}
@@ -110,9 +110,9 @@ export function DetailDrawer({ target, rows, imputation, onClose }: DetailDrawer
           {scored.length} 个模型在该维度有评分
           {skipped.length > 0
             ? dimension.weight === 0
-              ? ` / ${skipped.length} 个已跳过（该维度权重为 0，不计入总分）`
+              ? ` / ${skipped.length} 个已跳过（该维度不计入总分）`
               : editionImputation(imputation).skipPolicy === "exclude"
-                ? ` / ${skipped.length} 个已跳过（按本期策略不占权重）`
+                ? ` / ${skipped.length} 个已跳过（按本期策略不计入总分）`
                 : ` / ${skipped.length} 个已跳过（计入总分时取该维度 ${formatImputationRule(editionImputation(imputation).skipPolicy, editionImputation(imputation).skipPercent)} ${formatDimension(dimension.skipMedian)}）`
             : ""}
         </span>
