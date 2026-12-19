@@ -2,7 +2,6 @@ import type { RankingDimension, RankingModel, Rankings } from "../api/types";
 import {
   boardColumns,
   formatDimension,
-  formatEditionPolicySummary,
   formatScore,
   skipSet,
 } from "../domain/ranking.ts";
@@ -12,7 +11,9 @@ import {
   EXPORT_DENSITY,
   EXPORT_TOKENS,
   formatExportDate,
+  paintPaperGround,
   strokeHorizontalRule,
+  wrapTextLines,
   type TextMeasurer,
 } from "./exportCanvas.ts";
 import {
@@ -22,11 +23,11 @@ import {
   type ScoreDisplayMode,
 } from "./scoreEmphasis.ts";
 
-export type GeminiExportPalette = "google" | "project";
+export type ScorecardExportPalette = "google" | "project";
 
-type GeminiWinKind = "focus" | "competitor" | "accent" | null;
+type ScorecardWinKind = "focus" | "competitor" | "accent" | null;
 
-interface GeminiPaletteTokens {
+interface ScorecardPaletteTokens {
   label: string;
   bg: string;
   ink: string;
@@ -37,6 +38,7 @@ interface GeminiPaletteTokens {
   groupRule: string;
   focusBorder: string;
   focusWinBg: string;
+  focusWinInk: string;
   competitorWinBg: string;
   noFocusWinBg: string;
   badgeBorder: string;
@@ -45,7 +47,10 @@ interface GeminiPaletteTokens {
   mono: string;
 }
 
-export const GEMINI_PALETTES: Record<GeminiExportPalette, GeminiPaletteTokens> = {
+const GOOGLE_MONO =
+  '"SFMono-Regular", "Cascadia Mono", "Roboto Mono", "Liberation Mono", Menlo, monospace';
+
+export const SCORECARD_PALETTES: Record<ScorecardExportPalette, ScorecardPaletteTokens> = {
   google: {
     label: "Google 原始配色",
     bg: "#FFFFFF",
@@ -57,13 +62,14 @@ export const GEMINI_PALETTES: Record<GeminiExportPalette, GeminiPaletteTokens> =
     groupRule: "#5F6368",
     focusBorder: "#2E7CF6",
     focusWinBg: "#99D1FF",
+    focusWinInk: "#111317",
     competitorWinBg: "#E4E7EB",
     noFocusWinBg: "#99D1FF",
     badgeBorder: "#DADCE0",
     sans: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',
     numFont:
       '-apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',
-    mono: EXPORT_TOKENS.mono,
+    mono: GOOGLE_MONO,
   },
   project: {
     label: "当前项目配色",
@@ -72,68 +78,68 @@ export const GEMINI_PALETTES: Record<GeminiExportPalette, GeminiPaletteTokens> =
     inkStrong: EXPORT_TOKENS.ink,
     inkMetric: EXPORT_TOKENS.ink2,
     inkMuted: EXPORT_TOKENS.ink3,
-    innerRule: EXPORT_TOKENS.rule,
-    groupRule: EXPORT_TOKENS.ink,
-    focusBorder: EXPORT_TOKENS.signal,
-    focusWinBg: "#F0D5CE",
-    competitorWinBg: "#E3DED0",
-    noFocusWinBg: "#F0D5CE",
-    badgeBorder: EXPORT_TOKENS.rule,
+    innerRule: EXPORT_TOKENS.ruleFaint,
+    groupRule: EXPORT_TOKENS.ruleMuted,
+    focusBorder: EXPORT_TOKENS.scoreHighRule,
+    focusWinBg: EXPORT_TOKENS.winFocusBg,
+    focusWinInk: EXPORT_TOKENS.winFocusInk,
+    competitorWinBg: EXPORT_TOKENS.winCompetitorBg,
+    noFocusWinBg: EXPORT_TOKENS.winFocusBg,
+    badgeBorder: EXPORT_TOKENS.ruleStrong,
     sans: EXPORT_TOKENS.sans,
-    numFont: EXPORT_TOKENS.mono,
+    numFont: EXPORT_TOKENS.num,
     mono: EXPORT_TOKENS.mono,
   },
 };
 
-export interface GeminiExportOptions {
+export interface ScorecardExportOptions {
   selectedSlugs: readonly string[];
   focusSlug: string | null;
-  palette: GeminiExportPalette;
+  palette: ScorecardExportPalette;
   display: ScoreDisplayMode;
 }
 
-interface GeminiCellData {
+interface ScorecardCellData {
   slug: string;
   raw: number | null;
   text: string;
   skipped: boolean;
-  win: GeminiWinKind;
+  win: ScorecardWinKind;
 }
 
-interface GeminiRowData {
+interface ScorecardRowData {
   label: string;
   badge: string;
   zeroWeight: boolean;
-  cells: GeminiCellData[];
+  cells: ScorecardCellData[];
 }
 
-interface GeminiBlockData {
+interface ScorecardBlockData {
   groupLabel: string;
-  rows: GeminiRowData[];
+  rows: ScorecardRowData[];
 }
 
-interface GeminiExportData {
+interface ScorecardExportData {
   models: RankingModel[];
   focusSlug: string | null;
   hasGroups: boolean;
-  blocks: GeminiBlockData[];
-  footnote: string;
+  blocks: ScorecardBlockData[];
   exportDate: string;
 }
 
-interface GeminiPlannedRow extends GeminiRowData {
+interface ScorecardPlannedRow extends ScorecardRowData {
   lines: string[];
   badgeW: number;
   height: number;
 }
 
-interface GeminiPlannedBlock {
+interface ScorecardPlannedBlock {
   groupLines: string[];
-  rows: GeminiPlannedRow[];
+  rows: ScorecardPlannedRow[];
   height: number;
 }
 
-interface GeminiExportLayout {
+interface ScorecardExportLayout {
   width: number;
   height: number;
   padX: number;
@@ -151,30 +157,27 @@ interface GeminiExportLayout {
   headerH: number;
   rowLineH: number;
   groupLineH: number;
-  footLineH: number;
   tableTopY: number;
   headerBottomY: number;
   tableBottomY: number;
-  blocks: GeminiPlannedBlock[];
-  footLines: string[];
+  blocks: ScorecardPlannedBlock[];
 }
 
 const PAD_X = 28;
 const PAD_TOP = 24;
-const PAD_BOTTOM = 22;
+const PAD_BOTTOM = 24;
 const HEAD_LINE_H = 18;
 const ROW_LINE_H = 18;
 const ROW_PAD_Y = 10;
 const MIN_ROW_H = 38;
 const GROUP_LINE_H = 16;
-const FOOT_LINE_H = 16;
 const MIN_TOTAL_WIDTH = 760;
 
 function evalRowWinners(
-  cells: readonly Omit<GeminiCellData, "win">[],
+  cells: readonly Omit<ScorecardCellData, "win">[],
   weighted: boolean,
   focusSlug: string | null,
-): GeminiCellData[] {
+): ScorecardCellData[] {
   if (!weighted) {
     return cells.map((cell) => ({ ...cell, win: null }));
   }
@@ -206,14 +209,14 @@ function evalRowWinners(
 }
 
 /**
- * Builds the structured blocks, display strings, winner markers, and weight-free
- * footnote for a Gemini-style benchmark table export.
+ * Builds the structured blocks, display strings, and winner markers
+ * for a model scorecard comparison PNG export.
  */
-export function buildGeminiExportData(
+export function buildScorecardExportData(
   rankings: Rankings,
-  options: GeminiExportOptions,
+  options: ScorecardExportOptions,
   now: Date = new Date(),
-): GeminiExportData {
+): ScorecardExportData {
   const bySlug = new Map(rankings.models.map((model) => [model.slug, model]));
   const models: RankingModel[] = [];
   for (const slug of options.selectedSlugs) {
@@ -249,7 +252,7 @@ export function buildGeminiExportData(
     activeFocus,
   );
 
-  const blocks: GeminiBlockData[] = [
+  const blocks: ScorecardBlockData[] = [
     {
       groupLabel: "综合指标",
       rows: [
@@ -263,7 +266,7 @@ export function buildGeminiExportData(
     },
   ];
 
-  const mapDimRow = (dimension: RankingDimension): GeminiRowData => {
+  const mapDimRow = (dimension: RankingDimension): ScorecardRowData => {
     const dimDisplay = displays.dimensions.get(dimension.id);
     const zeroWeight = dimension.weight <= 0;
     return {
@@ -290,7 +293,7 @@ export function buildGeminiExportData(
     };
   };
 
-  let pendingUngrouped: GeminiRowData[] = [];
+  let pendingUngrouped: ScorecardRowData[] = [];
   const flushUngrouped = () => {
     if (pendingUngrouped.length === 0) return;
     blocks.push({ groupLabel: "", rows: pendingUngrouped });
@@ -311,102 +314,29 @@ export function buildGeminiExportData(
   flushUngrouped();
 
   const exportDate = formatExportDate(now);
-  const editionName = rankings.edition?.name?.trim() || "当前榜单";
-  const modeDesc = displayScoreLabel(options.display, "实际分", "相对强度", "最高分占比");
-  const footnote = `${editionName} · 口径：${modeDesc} · ${formatEditionPolicySummary(rankings.edition)} · 导出时间 ${exportDate}`;
 
   return {
     models,
     focusSlug: activeFocus,
     hasGroups,
     blocks,
-    footnote,
     exportDate,
   };
 }
 
-/**
- * Wraps labels along spaces, hyphens, slashes, and individual CJK characters,
- * falling back to per-character breaks for oversized unbreakable tokens without truncation.
- */
-export function wrapTextLines(
-  text: string,
-  maxWidth: number,
-  font: string,
-  measure: TextMeasurer,
-): string[] {
-  if (!text) return [""];
-  if (maxWidth <= 0) return [text];
-  if (measure(text, font) <= maxWidth) return [text];
-
-  const tokens: string[] = [];
-  let buf = "";
-  const flush = () => {
-    if (buf) {
-      tokens.push(buf);
-      buf = "";
-    }
-  };
-
-  for (const ch of Array.from(text)) {
-    if (/[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef\u3000-\u303f]/.test(ch)) {
-      flush();
-      tokens.push(ch);
-    } else if (ch === " " || ch === "-" || ch === "/") {
-      buf += ch;
-      flush();
-    } else {
-      buf += ch;
-    }
-  }
-  flush();
-
-  const lines: string[] = [];
-  let current = "";
-  for (const token of tokens) {
-    const next = current ? `${current}${token}` : token.trimStart();
-    if (measure(next, font) <= maxWidth) {
-      current = next;
-      continue;
-    }
-    if (current) {
-      lines.push(current.trimEnd());
-      current = "";
-    }
-    const trimmed = token.trimStart();
-    if (measure(trimmed, font) <= maxWidth) {
-      current = trimmed;
-      continue;
-    }
-
-    let chunk = "";
-    for (const ch of Array.from(trimmed)) {
-      if (measure(chunk + ch, font) > maxWidth && chunk) {
-        lines.push(chunk);
-        chunk = ch;
-      } else {
-        chunk += ch;
-      }
-    }
-    current = chunk;
-  }
-
-  if (current) lines.push(current.trimEnd());
-  return lines.length > 0 ? lines : [text];
-}
-
 /** Computes exact logical column geometry and wrapped line heights before painting. */
-function planGeminiExportLayout(
-  data: GeminiExportData,
-  palette: GeminiPaletteTokens,
+function planScorecardExportLayout(
+  data: ScorecardExportData,
+  paletteKey: ScorecardExportPalette,
   measure: TextMeasurer,
-): GeminiExportLayout {
+): ScorecardExportLayout {
+  const palette = SCORECARD_PALETTES[paletteKey];
+  const isProject = paletteKey === "project";
   const groupFont = `500 12px ${palette.sans}`;
   const modelHeadFont = `600 13.5px ${palette.sans}`;
   const metricFont = `500 13px ${palette.sans}`;
   const zeroMetricFont = `400 13px ${palette.sans}`;
   const badgeFont = `500 10.5px ${palette.sans}`;
-  const footnoteFont = `400 11px ${palette.sans}`;
 
   const groupColWidth = data.hasGroups ? 124 : 0;
   const metricColWidth = data.hasGroups ? 248 : 292;
@@ -427,18 +357,19 @@ function planGeminiExportLayout(
   const maxHeadLines = Math.max(1, ...modelNameLines.map((lines) => lines.length));
   const headerH = Math.max(46, maxHeadLines * HEAD_LINE_H + 20);
 
-  const plannedBlocks: GeminiPlannedBlock[] = data.blocks.map((block) => {
+  const plannedBlocks: ScorecardPlannedBlock[] = data.blocks.map((block, blockIndex) => {
     const groupLines =
       data.hasGroups && block.groupLabel
         ? wrapTextLines(block.groupLabel, groupColWidth - 18, groupFont, measure)
         : [];
 
-    const plannedRows: GeminiPlannedRow[] = block.rows.map((row) => {
-      const badgeW = row.badge ? Math.ceil(measure(row.badge, badgeFont)) + 16 : 0;
+    const plannedRows: ScorecardPlannedRow[] = block.rows.map((row) => {
+      const effectiveBadge = isProject && !data.hasGroups && blockIndex === 0 ? "" : row.badge;
+      const badgeW = effectiveBadge ? Math.ceil(measure(effectiveBadge, badgeFont)) + 16 : 0;
       const availW = metricColWidth - (data.hasGroups ? 14 : 6) - 14 - (badgeW > 0 ? badgeW + 10 : 0);
       const lines = wrapTextLines(row.label, availW, row.zeroWeight ? zeroMetricFont : metricFont, measure);
       const height = Math.max(MIN_ROW_H, lines.length * ROW_LINE_H + ROW_PAD_Y * 2);
-      return { ...row, lines, badgeW, height };
+      return { ...row, badge: effectiveBadge, lines, badgeW, height };
     });
 
     const rowsTotalH = plannedRows.reduce((sum, row) => sum + row.height, 0);
@@ -458,8 +389,7 @@ function planGeminiExportLayout(
   const tableTopY = PAD_TOP;
   const headerBottomY = tableTopY + headerH;
   const tableBottomY = headerBottomY + bodyH;
-  const footLines = wrapTextLines(data.footnote, tableW, footnoteFont, measure);
-  const height = tableBottomY + 14 + footLines.length * FOOT_LINE_H + PAD_BOTTOM;
+  const height = tableBottomY + PAD_BOTTOM;
 
   return {
     width,
@@ -479,37 +409,36 @@ function planGeminiExportLayout(
     headerH,
     rowLineH: ROW_LINE_H,
     groupLineH: GROUP_LINE_H,
-    footLineH: FOOT_LINE_H,
     tableTopY,
     headerBottomY,
     tableBottomY,
     blocks: plannedBlocks,
-    footLines,
   };
 }
 
 /**
- * Renders the benchmark comparison PNG at 2x resolution in four explicit passes
+ * Renders the model scorecard comparison PNG at 2x resolution in four explicit passes
  * so horizontal dividers always stay sharp over winner cell backgrounds and the
  * focus column frame renders cleanly on top.
  */
-export function renderGeminiExportCanvas(
+export function renderScorecardExportCanvas(
   canvas: HTMLCanvasElement,
   rankings: Rankings,
-  options: GeminiExportOptions,
+  options: ScorecardExportOptions,
   now: Date = new Date(),
-): { data: GeminiExportData; layout: GeminiExportLayout } {
+): { data: ScorecardExportData; layout: ScorecardExportLayout } {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("浏览器不支持图片导出画布");
 
-  const pal = GEMINI_PALETTES[options.palette];
+  const pal = SCORECARD_PALETTES[options.palette];
+  const isProject = options.palette === "project";
   const measure: TextMeasurer = (text, font) => {
     ctx.font = font;
     return ctx.measureText(text).width;
   };
 
-  const data = buildGeminiExportData(rankings, options, now);
-  const layout = planGeminiExportLayout(data, pal, measure);
+  const data = buildScorecardExportData(rankings, options, now);
+  const layout = planScorecardExportLayout(data, options.palette, measure);
 
   canvas.width = layout.width * EXPORT_DENSITY;
   canvas.height = layout.height * EXPORT_DENSITY;
@@ -518,8 +447,12 @@ export function renderGeminiExportCanvas(
   ctx.setTransform(EXPORT_DENSITY, 0, 0, EXPORT_DENSITY, 0, 0);
 
   // Pass 1: Background and winner cell backgrounds (drawn before horizontal rules).
-  ctx.fillStyle = pal.bg;
-  ctx.fillRect(0, 0, layout.width, layout.height);
+  if (isProject) {
+    paintPaperGround(ctx, layout.width, layout.height);
+  } else {
+    ctx.fillStyle = pal.bg;
+    ctx.fillRect(0, 0, layout.width, layout.height);
+  }
 
   let rowY = layout.headerBottomY;
   for (const block of layout.blocks) {
@@ -554,14 +487,13 @@ export function renderGeminiExportCanvas(
     strokeHorizontalRule(ctx, layout.padX, tableEndX, ruleY + 0.5, pal.groupRule);
   }
 
-  // Pass 3: Header titles, group labels, metric labels/badges, cell scores, and footnote.
+  // Pass 3: Header titles, group labels, metric labels/badges, and cell scores.
   const groupFont = `500 12px ${pal.sans}`;
   const metricHeadFont = `500 12px ${pal.sans}`;
   const modelHeadFont = `600 13.5px ${pal.sans}`;
   const metricFont = `500 13px ${pal.sans}`;
   const zeroMetricFont = `400 13px ${pal.sans}`;
   const badgeFont = `500 10.5px ${pal.sans}`;
-  const footnoteFont = `400 11px ${pal.sans}`;
 
   ctx.fillStyle = pal.inkMuted;
   ctx.font = metricHeadFont;
@@ -637,7 +569,7 @@ export function renderGeminiExportCanvas(
           ctx.fillStyle = pal.inkMuted;
           ctx.font = `400 13px ${pal.numFont}`;
         } else if (cell.win) {
-          ctx.fillStyle = pal.inkStrong;
+          ctx.fillStyle = cell.win === "focus" || cell.win === "accent" ? pal.focusWinInk : pal.inkStrong;
           ctx.font = `700 13.5px ${pal.numFont}`;
         } else {
           ctx.fillStyle = row.zeroWeight ? pal.inkMuted : pal.ink;
@@ -650,13 +582,6 @@ export function renderGeminiExportCanvas(
       textY += row.height;
     }
   }
-
-  ctx.fillStyle = pal.inkMuted;
-  ctx.font = footnoteFont;
-  ctx.textBaseline = "top";
-  layout.footLines.forEach((line, idx) => {
-    ctx.fillText(line, layout.padX, layout.tableBottomY + 14 + idx * layout.footLineH);
-  });
 
   // Pass 4: Focus column 1.5px zero-radius frame painted last on top.
   if (data.focusSlug) {
@@ -676,14 +601,14 @@ export function renderGeminiExportCanvas(
   return { data, layout };
 }
 
-/** Generates and downloads a 2x PNG Gemini-style benchmark comparison chart. */
-export async function downloadGeminiRankingsImage(
+/** Generates and downloads a 2x PNG model scorecard comparison chart. */
+export async function downloadScorecardRankingsImage(
   rankings: Rankings,
-  options: GeminiExportOptions,
+  options: ScorecardExportOptions,
   now: Date = new Date(),
 ): Promise<void> {
   const canvas = createExportCanvas();
-  const { data } = renderGeminiExportCanvas(canvas, rankings, options, now);
+  const { data } = renderScorecardExportCanvas(canvas, rankings, options, now);
   const slug = rankings.edition?.slug?.trim() || "board";
-  await downloadCanvasAsPng(canvas, `llm-rank-${slug}-gemini-${data.exportDate}.png`);
+  await downloadCanvasAsPng(canvas, `llm-rank-${slug}-scorecard-${data.exportDate}.png`);
 }

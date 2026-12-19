@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Rankings } from "../api/types";
-import { EXPORT_DENSITY } from "./exportImage.ts";
+import { EXPORT_DENSITY, wrapTextLines } from "./exportCanvas.ts";
 import {
-  buildGeminiExportData,
-  GEMINI_PALETTES,
-  renderGeminiExportCanvas,
-  wrapTextLines,
-  type GeminiExportOptions,
-} from "./exportGeminiImage.ts";
+  buildScorecardExportData,
+  SCORECARD_PALETTES,
+  renderScorecardExportCanvas,
+  type ScorecardExportOptions,
+} from "./exportScorecardImage.ts";
 
 type DrawOp =
   | { type: "fillRect"; x: number; y: number; w: number; h: number; fillStyle: string }
@@ -245,9 +244,9 @@ function sampleRankings(): Rankings {
   };
 }
 
-test("renderGeminiExportCanvas supports both palettes and paints 4 distinct passes in strict z-order", () => {
+test("renderScorecardExportCanvas supports both palettes and paints 4 distinct passes in strict z-order", () => {
   const rankings = sampleRankings();
-  const baseOpts: Omit<GeminiExportOptions, "palette"> = {
+  const baseOpts: Omit<ScorecardExportOptions, "palette"> = {
     selectedSlugs: ["alpha-focus", "beta-rival", "gamma-third"],
     focusSlug: "alpha-focus",
     display: { percentage: false, maxShare: false },
@@ -255,7 +254,7 @@ test("renderGeminiExportCanvas supports both palettes and paints 4 distinct pass
 
   // Google palette assertions
   const recGoogle = createCanvasRecorder();
-  const { data, layout } = renderGeminiExportCanvas(
+  const { data, layout } = renderScorecardExportCanvas(
     recGoogle.canvas,
     rankings,
     { ...baseOpts, palette: "google" },
@@ -295,40 +294,41 @@ test("renderGeminiExportCanvas supports both palettes and paints 4 distinct pass
   const focusStroke = recGoogle.ops[focusRectIndices[0]];
   assert.equal(focusStroke.type, "strokeRect");
   if (focusStroke.type === "strokeRect") {
-    assert.equal(focusStroke.strokeStyle.toLowerCase(), GEMINI_PALETTES.google.focusBorder.toLowerCase());
+    assert.equal(focusStroke.strokeStyle.toLowerCase(), SCORECARD_PALETTES.google.focusBorder.toLowerCase());
   }
 
   // Project palette assertions
   const recProject = createCanvasRecorder();
-  renderGeminiExportCanvas(recProject.canvas, rankings, { ...baseOpts, palette: "project" }, FIXED_NOW);
+  renderScorecardExportCanvas(recProject.canvas, rankings, { ...baseOpts, palette: "project" }, FIXED_NOW);
   const projFills = new Set(recProject.ops.filter((op) => op.type === "fillRect").map((op) => op.fillStyle.toLowerCase()));
-  assert.ok(projFills.has(GEMINI_PALETTES.project.bg.toLowerCase()));
-  assert.ok(projFills.has(GEMINI_PALETTES.project.focusWinBg.toLowerCase()));
-  assert.ok(projFills.has(GEMINI_PALETTES.project.competitorWinBg.toLowerCase()));
+  assert.ok(projFills.has(SCORECARD_PALETTES.project.bg.toLowerCase()));
+  assert.ok(projFills.has(SCORECARD_PALETTES.project.focusWinBg.toLowerCase()));
+  assert.ok(projFills.has(SCORECARD_PALETTES.project.competitorWinBg.toLowerCase()));
 
   const projFocusRect = recProject.ops.find((op) => op.type === "strokeRect" && op.lineWidth === 1.5);
   assert.ok(projFocusRect && projFocusRect.type === "strokeRect");
   if (projFocusRect?.type === "strokeRect") {
-    assert.equal(projFocusRect.strokeStyle.toLowerCase(), GEMINI_PALETTES.project.focusBorder.toLowerCase());
+    assert.equal(projFocusRect.strokeStyle.toLowerCase(), SCORECARD_PALETTES.project.focusBorder.toLowerCase());
   }
 
-  // Weight & heat-text leak prevention
+  // Weight, heat-text and footer leak prevention (both themes render no bottom footer).
   const allTexts = recGoogle.ops.filter((op) => op.type === "fillText").map((op) => op.text);
   const joined = allTexts.join("\n");
   assert.ok(!joined.includes("总权重"));
   assert.ok(!joined.includes("低分红"));
   assert.ok(!joined.includes("高分蓝"));
-  assert.ok(joined.includes("2026-12-11"));
-  assert.ok(joined.includes("2026 Q4 评测期"));
-  assert.ok(joined.includes("Skip 60% 分位数 · 未评分 不计入"));
+  assert.ok(!joined.includes("口径："));
+  assert.ok(!joined.includes("2026-12-11"));
+  assert.ok(!joined.includes("Skip 60%"));
+  assert.ok(!joined.includes("2026 Q4 评测期"));
   assert.equal(data.exportDate, "2026-12-11");
 });
 
-test("buildGeminiExportData handles winner ties, Skip, unrated, zero weight, uniform strength, and single model", () => {
+test("buildScorecardExportData handles winner ties, Skip, unrated, zero weight, uniform strength, and single model", () => {
   const rankings = sampleRankings();
 
   // Focus + tie behavior & Skip / unrated / zero weight / uniform strength
-  const focusedData = buildGeminiExportData(
+  const focusedData = buildScorecardExportData(
     rankings,
     {
       selectedSlugs: ["alpha-focus", "beta-rival", "gamma-third"],
@@ -397,7 +397,7 @@ test("buildGeminiExportData handles winner ties, Skip, unrated, zero weight, uni
   );
 
   // Strength mode: Uniform dim (all 75) becomes "—" and does not highlight
-  const strengthData = buildGeminiExportData(
+  const strengthData = buildScorecardExportData(
     rankings,
     {
       selectedSlugs: ["alpha-focus", "beta-rival", "gamma-third"],
@@ -412,7 +412,6 @@ test("buildGeminiExportData handles winner ties, Skip, unrated, zero weight, uni
     strengthData.blocks[0].rows[0].cells.map((c) => c.win),
     ["accent", "accent", null],
   );
-  assert.ok(strengthData.footnote.includes("口径：相对强度"));
   const uniformRow = strengthData.blocks[2].rows[3];
   assert.deepEqual(
     uniformRow.cells.map((c) => [c.text, c.win]),
@@ -423,9 +422,9 @@ test("buildGeminiExportData handles winner ties, Skip, unrated, zero weight, uni
     ],
   );
 
-  // MaxShare mode footnote + single-model highlight suppression (with focus border preserved on canvas)
+  // MaxShare mode + single-model highlight suppression (with focus border preserved on canvas)
   const singleModelRec = createCanvasRecorder();
-  const singleRes = renderGeminiExportCanvas(
+  const singleRes = renderScorecardExportCanvas(
     singleModelRec.canvas,
     rankings,
     {
@@ -437,7 +436,6 @@ test("buildGeminiExportData handles winner ties, Skip, unrated, zero weight, uni
     FIXED_NOW,
   );
   assert.equal(singleRes.data.blocks[0].rows[0].label, "综合占比");
-  assert.ok(singleRes.data.footnote.includes("口径：最高分占比"));
   assert.deepEqual(
     singleRes.data.blocks.flatMap((b) => b.rows.flatMap((r) => r.cells.map((c) => c.win))),
     new Array(singleRes.data.blocks.flatMap((b) => b.rows).length).fill(null),
@@ -449,6 +447,12 @@ test("buildGeminiExportData handles winner ties, Skip, unrated, zero weight, uni
     1,
     "single model with focus keeps focus outline",
   );
+  const singleTexts = singleModelRec.ops
+    .filter((op) => op.type === "fillText")
+    .map((op) => op.text)
+    .join("\n");
+  assert.ok(!singleTexts.includes("口径："));
+  assert.ok(!singleTexts.includes("2026-12-11"));
 });
 
 test("ungrouped editions collapse left group column and wrapTextLines preserves every character without truncation", () => {
@@ -496,7 +500,7 @@ test("ungrouped editions collapse left group column and wrapTextLines preserves 
   };
 
   const rec = createCanvasRecorder();
-  const { data, layout } = renderGeminiExportCanvas(
+  const { data, layout } = renderScorecardExportCanvas(
     rec.canvas,
     ungroupedRankings,
     {
@@ -511,6 +515,21 @@ test("ungrouped editions collapse left group column and wrapTextLines preserves 
   assert.equal(data.hasGroups, false);
   assert.equal(layout.groupColWidth, 0);
   assert.equal(layout.blocks[0].rows[0].badge, "综合指标");
+
+  // Project palette drops the redundant ungrouped composite badge.
+  const projRec = createCanvasRecorder();
+  const projRes = renderScorecardExportCanvas(
+    projRec.canvas,
+    ungroupedRankings,
+    {
+      selectedSlugs: ungroupedRankings.models.map((m) => m.slug),
+      focusSlug: null,
+      display: { percentage: false, maxShare: false },
+      palette: "project",
+    },
+    FIXED_NOW,
+  );
+  assert.equal(projRes.layout.blocks[0].rows[0].badge, "");
 
   const longChinese = "复杂多步中文长程工具调用与推理评测维度名称极长测试";
   const wrappedCjk = wrapTextLines(longChinese, 120, "13px sans-serif", estimateTextWidth);

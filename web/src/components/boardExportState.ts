@@ -1,8 +1,8 @@
 import type { RankingModel } from "../api/types";
 
-export const MAX_GEMINI_MODELS = 5;
+export const MAX_SCORECARD_MODELS = 5;
 
-export type BoardExportMode = "board" | "gemini";
+export type BoardExportMode = "board" | "scorecard";
 
 export interface BoardExportState {
   selectedSlugs: string[];
@@ -11,11 +11,11 @@ export interface BoardExportState {
 }
 
 /**
- * Seeds the Gemini comparison selection from the table view's checked compare
- * models in display order, capped at MAX_GEMINI_MODELS, placing the initial focus
+ * Seeds the scorecard comparison selection from the table view's checked compare
+ * models in display order, capped at MAX_SCORECARD_MODELS, placing the initial focus
  * column at index 0.
  */
-export function createInitialGeminiSelection(
+export function createInitialScorecardSelection(
   models: readonly RankingModel[],
   compareSlugs: readonly string[],
 ): BoardExportState {
@@ -27,7 +27,7 @@ export function createInitialGeminiSelection(
     if (!available.has(slug) || seen.has(slug)) continue;
     seen.add(slug);
     selectedSlugs.push(slug);
-    if (selectedSlugs.length >= MAX_GEMINI_MODELS) break;
+    if (selectedSlugs.length >= MAX_SCORECARD_MODELS) break;
   }
 
   return {
@@ -38,11 +38,11 @@ export function createInitialGeminiSelection(
 }
 
 /**
- * Toggles a model in the SSOT selectedSlugs list. Adding beyond MAX_GEMINI_MODELS
+ * Toggles a model in the SSOT selectedSlugs list. Adding beyond MAX_SCORECARD_MODELS
  * is ignored; clearing all selections resets focusClearedByUser so the next pick
  * regains default focus.
  */
-export function toggleGeminiModel(state: BoardExportState, slug: string): BoardExportState {
+export function toggleScorecardModel(state: BoardExportState, slug: string): BoardExportState {
   if (state.selectedSlugs.includes(slug)) {
     const selectedSlugs = state.selectedSlugs.filter((item) => item !== slug);
     if (selectedSlugs.length === 0) {
@@ -61,7 +61,7 @@ export function toggleGeminiModel(state: BoardExportState, slug: string): BoardE
     };
   }
 
-  if (state.selectedSlugs.length >= MAX_GEMINI_MODELS) {
+  if (state.selectedSlugs.length >= MAX_SCORECARD_MODELS) {
     return state;
   }
 
@@ -79,7 +79,7 @@ export function toggleGeminiModel(state: BoardExportState, slug: string): BoardE
  * Assigns an optional focus model (moving it to column index 0 in selectedSlugs),
  * or clears focus to enter equal-weight mode without changing column order.
  */
-export function setGeminiFocus(state: BoardExportState, slug: string | null): BoardExportState {
+export function setScorecardFocus(state: BoardExportState, slug: string | null): BoardExportState {
   if (slug === null || slug === state.focusSlug) {
     return {
       selectedSlugs: [...state.selectedSlugs],
@@ -103,7 +103,7 @@ export function setGeminiFocus(state: BoardExportState, slug: string | null): Bo
  * Moves a selected model left (-1) or right (+1) in column order. When a focus
  * model exists, index 0 remains locked and only non-focus columns (1..n-1) shift.
  */
-export function moveGeminiModel(
+export function moveScorecardModel(
   state: BoardExportState,
   slug: string,
   direction: -1 | 1,

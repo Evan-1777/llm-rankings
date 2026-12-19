@@ -163,7 +163,7 @@
   line-height: 1.5;
 }
 
-.geminiPanel {
+.scorecardPanel {
   display: flex;
   flex-direction: column;
   gap: 18px;

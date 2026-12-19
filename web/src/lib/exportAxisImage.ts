@@ -1,115 +1,94 @@
 import type { Rankings } from "../api/types";
 import {
-  layoutHorizontalAxis,
   pickAxisTicks,
   scoreToPixelX,
   splitAxisChipName,
-  type HorizontalAxisLayout,
 } from "../domain/axisLayout.ts";
 import {
   buildAxisModelExportData,
   type AxisModelExportData,
   type AxisModelSlice,
 } from "../domain/rankingsAxis.ts";
-import { formatDimension, formatEditionPolicySummary } from "../domain/ranking.ts";
 import {
+  compactPolicyTags,
   createExportCanvas,
   defaultMeasureText,
   downloadCanvasAsPng,
-  drawBadge,
+  drawEditorialMeta,
   EXPORT_DENSITY,
   EXPORT_TOKENS,
+  fillRoundedRect,
   formatExportDate,
-  toneFill,
+  paintPaperGround,
+  strokeHorizontalRule,
+  strokeRoundedRect,
   truncateText,
+  wrapBalancedLines,
   type TextMeasurer,
 } from "./exportCanvas.ts";
 import type { ExportDisplay } from "./exportImage.ts";
 import { boardDisplays, displayScoreLabel } from "./scoreEmphasis.ts";
 
-const CANVAS_WIDTH = 1200;
-const PAD = 24;
-const COL_GAP = 16;
-const ROW_GAP = 16;
-const CARD_WIDTH = (CANVAS_WIDTH - PAD * 2 - COL_GAP) / 2;
-const FULL_WIDTH = CANVAS_WIDTH - PAD * 2;
-const HEADER_HEIGHT = 104;
-const FOOTER_HEIGHT = 40;
-const CARD_HEAD_HEIGHT = 56;
-const CARD_FOOT_HEIGHT = 28;
-const PLOT_PAD_X = 52;
-const PLOT_EDGE_PAD = 14;
-const PLOT_TOP_MARGIN = 18;
-const PLOT_LANE_HEIGHT = 30;
-const PLOT_CHIP_HEIGHT = 24;
-const PLOT_STEM_GAP = 12;
-const PLOT_RULER_HEIGHT = 28;
-const MIN_PLOT_HEIGHT = 116;
-const MAX_CHIP_WIDTH = 196;
-const MIN_CHIP_WIDTH = 72;
+const CANVAS_WIDTH = 1080;
+const PAD = 44;
+const CONTENT_W = CANVAS_WIDTH - PAD * 2;
+const LEFT_RAIL_W = 196;
+const RIGHT_RAIL_W = 122;
+const TRACK_COL_X = PAD + LEFT_RAIL_W;
+const TRACK_COL_W = CONTENT_W - LEFT_RAIL_W - RIGHT_RAIL_W;
+const TRACK_PAD_X = 48;
+const TRACK_MIN_X = TRACK_COL_X + TRACK_PAD_X;
+const TRACK_MAX_X = TRACK_COL_X + TRACK_COL_W - TRACK_PAD_X;
+const TRACK_EDGE_CLAMP = 10;
 
-interface AxisCardBox {
+const MASTHEAD_BOTTOM_Y = 104;
+const FOOTER_H = 44;
+const TIE_CLUSTER_PX = 6;
+const TARGET_PILL_H = 20;
+const LABEL_SLOT_H = 16;
+const BASE_ROW_BOTTOM = 38;
+const BASE_ROW_TOP_PAD = 18;
+
+const COMPOSITE_TITLE_FONT = `600 15.5px ${EXPORT_TOKENS.serif}`;
+const DIMENSION_TITLE_FONT = `500 13.5px ${EXPORT_TOKENS.sans}`;
+const NEIGHBOR_NAME_FONT = `400 10.5px ${EXPORT_TOKENS.sans}`;
+const NEIGHBOR_SCORE_FONT = `500 10.5px ${EXPORT_TOKENS.num}`;
+const TIE_FONT = `400 10px ${EXPORT_TOKENS.sans}`;
+const TARGET_SCORE_FONT = `600 11px ${EXPORT_TOKENS.num}`;
+
+interface MarkerCluster {
   x: number;
-  y: number;
-  width: number;
+  isTargetCluster: boolean;
+  targetSlug: string | null;
+  neighborSlugs: string[];
+  scoreLabel: string;
+}
+
+interface PlacedLabel {
+  left: number;
+  right: number;
+  top: number;
   height: number;
+  slot: number;
+  cluster: MarkerCluster;
+  kind: "target-pill" | "neighbor" | "tie-list";
+  lines: Array<{ name: string; score: string }>;
 }
 
-interface SummaryCardLayout extends AxisCardBox {
-  fullWidth: boolean;
-}
-
-interface PlannedAxisCard {
+interface PlannedStripRow {
   slice: AxisModelSlice;
-  box: AxisCardBox;
-  axisLayout: HorizontalAxisLayout | null;
-  axisY: number;
-  chipLabels: Record<string, string>;
+  y: number;
+  height: number;
+  trackY: number;
+  clusters: MarkerCluster[];
+  labels: PlacedLabel[];
+  titleLines: string[];
 }
 
 interface AxisExportLayout {
   width: number;
   height: number;
-  summaryCard: SummaryCardLayout;
-  cards: PlannedAxisCard[];
-}
-
-function fitChipLabel(
-  name: string,
-  displayLabel: string,
-  isTarget: boolean,
-  measure: TextMeasurer,
-): { label: string; width: number } {
-  const nameFont = `${isTarget ? "700 " : ""}11px ${EXPORT_TOKENS.sans}`;
-  const scoreFont = `${isTarget ? "700 " : ""}11px ${EXPORT_TOKENS.mono}`;
-  const scoreWidth = measure(displayLabel, scoreFont);
-  const chromeWidth = 14 + 8 + (isTarget ? 3 : 0);
-  const rawNameWidth = measure(name, nameFont);
-  const naturalWidth = Math.ceil(rawNameWidth + scoreWidth + chromeWidth);
-  if (naturalWidth <= MAX_CHIP_WIDTH) {
-    return { label: name, width: Math.max(MIN_CHIP_WIDTH, naturalWidth) };
-  }
-
-  const maxNameWidth = Math.max(24, MAX_CHIP_WIDTH - scoreWidth - chromeWidth);
-  const parts = splitAxisChipName(name, 8);
-  if (parts.tail) {
-    const headChars = Array.from(parts.head);
-    let end = headChars.length;
-    while (end > 0 && measure(`${headChars.slice(0, end).join("")}…${parts.tail}`, nameFont) > maxNameWidth) {
-      end -= 1;
-    }
-    if (end > 0) {
-      return {
-        label: `${headChars.slice(0, end).join("")}…${parts.tail}`,
-        width: MAX_CHIP_WIDTH,
-      };
-    }
-  }
-
-  return {
-    label: truncateText(name, maxNameWidth, nameFont, measure),
-    width: MAX_CHIP_WIDTH,
-  };
+  rows: PlannedStripRow[];
 }
 
 function formatAxisTick(value: number, isPercentage: boolean): string {
@@ -117,523 +96,597 @@ function formatAxisTick(value: number, isPercentage: boolean): string {
   return isPercentage ? `${text}%` : text;
 }
 
+function shortModelName(name: string, maxWidth: number, font: string, measure: TextMeasurer): string {
+  if (measure(name, font) <= maxWidth) return name;
+  const parts = splitAxisChipName(name, 7);
+  if (parts.tail) {
+    const headChars = Array.from(parts.head);
+    let end = headChars.length;
+    while (end > 0 && measure(`${headChars.slice(0, end).join("")}…${parts.tail}`, font) > maxWidth) {
+      end -= 1;
+    }
+    if (end > 0) return `${headChars.slice(0, end).join("")}…${parts.tail}`;
+  }
+  return truncateText(name, maxWidth, font, measure);
+}
+
+/** Groups marks lying within a few pixels so tied models read as one calm cluster instead of box towers. */
+function clusterMarkers(
+  slice: AxisModelSlice,
+  targetSlug: string,
+): MarkerCluster[] {
+  const { axis, neighborhood, localDomain } = slice;
+  const points = neighborhood.windowOrder
+    .map((slug) => {
+      const point = axis.pointsBySlug[slug];
+      const coord = axis.coordsBySlug[slug];
+      if (!point || coord == null || !Number.isFinite(coord)) return null;
+      const localX = scoreToPixelX(coord, localDomain.min, localDomain.max, TRACK_COL_W, TRACK_PAD_X);
+      return { slug, x: TRACK_COL_X + localX, scoreLabel: point.displayLabel };
+    })
+    .filter((item): item is { slug: string; x: number; scoreLabel: string } => item != null)
+    .sort((a, b) => a.x - b.x || (a.slug === targetSlug ? 1 : -1));
+
+  const clusters: MarkerCluster[] = [];
+  for (const item of points) {
+    const prev = clusters[clusters.length - 1];
+    if (prev && Math.abs(item.x - prev.x) <= TIE_CLUSTER_PX) {
+      if (item.slug === targetSlug) {
+        prev.isTargetCluster = true;
+        prev.targetSlug = item.slug;
+        prev.scoreLabel = item.scoreLabel;
+      } else {
+        prev.neighborSlugs.push(item.slug);
+      }
+      prev.x = (prev.x + item.x) / 2;
+      continue;
+    }
+    clusters.push({
+      x: item.x,
+      isTargetCluster: item.slug === targetSlug,
+      targetSlug: item.slug === targetSlug ? item.slug : null,
+      neighborSlugs: item.slug === targetSlug ? [] : [item.slug],
+      scoreLabel: item.scoreLabel,
+    });
+  }
+  return clusters;
+}
+
+function clampBoxLeft(centerX: number, width: number): number {
+  const minLeft = TRACK_COL_X + TRACK_EDGE_CLAMP;
+  const maxLeft = TRACK_COL_X + TRACK_COL_W - TRACK_EDGE_CLAMP - width;
+  return Math.max(minLeft, Math.min(maxLeft, centerX - width / 2));
+}
+
+function overlaps(a: { left: number; right: number; top: number; height: number }, b: { left: number; right: number; top: number; height: number }): boolean {
+  const padX = 8;
+  const padY = 4;
+  const horiz = a.left - padX < b.right && a.right + padX > b.left;
+  const vert = a.top - padY < b.top + b.height && a.top + a.height + padY > b.top;
+  return horiz && vert;
+}
+
+/** Places target score pill first, then compact unboxed neighbor labels without overlapping text. */
+function layoutStripLabels(
+  slice: AxisModelSlice,
+  clusters: MarkerCluster[],
+  targetSlug: string,
+  measure: TextMeasurer,
+): { labels: PlacedLabel[]; topExtent: number } {
+  const neighborNameFont = NEIGHBOR_NAME_FONT;
+  const neighborScoreFont = NEIGHBOR_SCORE_FONT;
+  const targetScoreFont = TARGET_SCORE_FONT;
+  const tieFont = TIE_FONT;
+  const targetDisplayLabel = slice.axis.pointsBySlug[targetSlug]?.displayLabel ?? null;
+
+  const placed: PlacedLabel[] = [];
+  const minSlotTop = (slot: number, height: number) => -14 - slot * LABEL_SLOT_H - height;
+
+  const findCleanTop = (left: number, width: number, height: number, preferredSlot = 0): { top: number; slot: number } => {
+    for (let slot = preferredSlot; slot < 8; slot += 1) {
+      const top = minSlotTop(slot, height);
+      const candidate = { left, right: left + width, top, height };
+      if (!placed.some((other) => overlaps(candidate, other))) {
+        return { top, slot };
+      }
+    }
+    const fallbackSlot = 8;
+    return { top: minSlotTop(fallbackSlot, height), slot: fallbackSlot };
+  };
+
+  // Place target score pill first on the lowest, most prominent lane directly above its bullseye.
+  for (const cluster of clusters) {
+    if (!cluster.isTargetCluster || !cluster.targetSlug) continue;
+    const width = Math.max(46, Math.ceil(measure(cluster.scoreLabel, targetScoreFont) + 16));
+    const left = clampBoxLeft(cluster.x, width);
+    const height = TARGET_PILL_H;
+    const top = -14 - height;
+    placed.push({
+      left,
+      right: left + width,
+      top,
+      height,
+      slot: 0,
+      cluster,
+      kind: "target-pill",
+      lines: [{ name: "", score: cluster.scoreLabel }],
+    });
+  }
+
+  // Place neighbor labels (single unboxed mark or grouped tie list).
+  const orderedNeighbors = clusters.filter((c) => c.neighborSlugs.length > 0);
+  for (const cluster of orderedNeighbors) {
+    if (cluster.neighborSlugs.length === 1) {
+      const slug = cluster.neighborSlugs[0];
+      const point = slice.axis.pointsBySlug[slug];
+      if (!point) continue;
+      const name = shortModelName(point.name, 108, neighborNameFont, measure);
+      const score = point.displayLabel;
+      const width = Math.ceil(measure(name, neighborNameFont) + 6 + measure(score, neighborScoreFont));
+      const left = clampBoxLeft(cluster.x, width);
+      const height = 14;
+      const pos = findCleanTop(left, width, height, 0);
+      placed.push({
+        left,
+        right: left + width,
+        top: pos.top,
+        height,
+        slot: pos.slot,
+        cluster,
+        kind: "neighbor",
+        lines: [{ name, score }],
+      });
+    } else {
+      // Plain stacked unboxed neighbor lines — shared position already communicates the tie.
+      const lines = cluster.neighborSlugs.slice(0, 4).map((slug) => {
+        const point = slice.axis.pointsBySlug[slug];
+        const label = point?.displayLabel ?? "";
+        return {
+          name: shortModelName(point?.name ?? slug, 118, tieFont, measure),
+          // Only drop a clustered score when it is identical to the target's label.
+          score: cluster.isTargetCluster && label === targetDisplayLabel ? "" : label,
+        };
+      });
+      const extraCount = cluster.neighborSlugs.length - lines.length;
+      if (extraCount > 0) {
+        lines.push({ name: `+${extraCount}`, score: "" });
+      }
+      const maxLineW = Math.max(
+        ...lines.map((line) =>
+          measure(line.name, tieFont) + (line.score ? 6 + measure(line.score, neighborScoreFont) : 0),
+        ),
+      );
+      const width = Math.ceil(maxLineW);
+      const height = lines.length * 13.5;
+      const left = clampBoxLeft(cluster.x, width);
+      const pos = findCleanTop(left, width, height, cluster.isTargetCluster ? 2 : 0);
+      placed.push({
+        left,
+        right: left + width,
+        top: pos.top,
+        height,
+        slot: pos.slot,
+        cluster,
+        kind: "tie-list",
+        lines,
+      });
+    }
+  }
+
+  let minTop = -44;
+  for (const label of placed) {
+    if (label.top < minTop) minTop = label.top;
+  }
+  return { labels: placed, topExtent: Math.abs(minTop) };
+}
+
 /**
- * Plans the 2-column balanced layout for single-model axis export: odd slice counts
- * pair the summary card beside the composite axis on row 1, while even counts place
- * a compact full-width summary banner above paired axis rows.
+ * Plans the unified single-column parallel strip-ruler folio so every dimension aligns
+ * vertically across identical left/right rails with zero disjointed mini-card chrome.
  */
 function planAxisExportLayout(
   exportData: AxisModelExportData,
   measure: TextMeasurer = defaultMeasureText,
 ): AxisExportLayout {
-  const { slices, targetModel } = exportData;
-  const prepared = slices.map((slice) => {
-    const { axis, neighborhood, localDomain } = slice;
-    if (neighborhood.windowOrder.length === 0) {
-      return {
-        slice,
-        axisLayout: null,
-        axisY: PLOT_TOP_MARGIN + PLOT_LANE_HEIGHT + PLOT_STEM_GAP,
-        chipLabels: {} as Record<string, string>,
-        naturalHeight: CARD_HEAD_HEIGHT + MIN_PLOT_HEIGHT + CARD_FOOT_HEIGHT,
-      };
+  const rows: PlannedStripRow[] = [];
+  let y = MASTHEAD_BOTTOM_Y;
+
+  for (const slice of exportData.slices) {
+    const isComposite = slice.axis.kind === "composite";
+    const titleFont = isComposite ? COMPOSITE_TITLE_FONT : DIMENSION_TITLE_FONT;
+    const titleLines = wrapBalancedLines(slice.axis.title, LEFT_RAIL_W - 24, titleFont, measure).slice(0, 2);
+
+    if (slice.neighborhood.windowOrder.length === 0) {
+      const height = isComposite ? 92 : 76;
+      rows.push({ slice, y, height, trackY: y + height / 2, clusters: [], labels: [], titleLines });
+      y += height;
+      continue;
     }
 
-    const widthsBySlug: Record<string, number> = {};
-    const chipLabels: Record<string, string> = {};
-    for (const slug of neighborhood.windowOrder) {
-      const point = axis.pointsBySlug[slug];
-      if (!point) continue;
-      const fitted = fitChipLabel(point.name, point.displayLabel, slug === targetModel.slug, measure);
-      widthsBySlug[slug] = fitted.width;
-      chipLabels[slug] = fitted.label;
-    }
-
-    const axisLayout = layoutHorizontalAxis({
-      order: neighborhood.windowOrder,
-      scores: axis.coordsBySlug,
-      viewMin: localDomain.min,
-      viewMax: localDomain.max,
-      plotWidth: CARD_WIDTH,
-      widthsBySlug,
-      minGapX: 8,
-      padX: PLOT_PAD_X,
-      edgePad: PLOT_EDGE_PAD,
-      precision: axis.precision,
-    });
-
-    const laneCount = Math.max(1, axisLayout.laneCount);
-    const axisY = PLOT_TOP_MARGIN + laneCount * PLOT_LANE_HEIGHT + PLOT_STEM_GAP;
-    const plotHeight = Math.max(MIN_PLOT_HEIGHT, axisY + PLOT_RULER_HEIGHT);
-    return {
+    const clusters = clusterMarkers(slice, exportData.targetModel.slug);
+    const { labels, topExtent } = layoutStripLabels(slice, clusters, exportData.targetModel.slug, measure);
+    const minTopSpace = isComposite ? 56 : 48;
+    const trackOffsetFromTop = Math.max(minTopSpace, BASE_ROW_TOP_PAD + topExtent);
+    const height = trackOffsetFromTop + (isComposite ? BASE_ROW_BOTTOM + 6 : BASE_ROW_BOTTOM);
+    rows.push({
       slice,
-      axisLayout,
-      axisY,
-      chipLabels,
-      naturalHeight: CARD_HEAD_HEIGHT + plotHeight + CARD_FOOT_HEIGHT,
-    };
-  });
-
-  const isOdd = prepared.length % 2 === 1;
-  const cards: PlannedAxisCard[] = [];
-  let y = HEADER_HEIGHT + 18;
-  let summaryCard: SummaryCardLayout;
-
-  if (isOdd && prepared.length > 0) {
-    const rowHeight = Math.max(176, prepared[0].naturalHeight);
-    summaryCard = { x: PAD, y, width: CARD_WIDTH, height: rowHeight, fullWidth: false };
-    cards.push({
-      slice: prepared[0].slice,
-      box: { x: PAD + CARD_WIDTH + COL_GAP, y, width: CARD_WIDTH, height: rowHeight },
-      axisLayout: prepared[0].axisLayout,
-      axisY: prepared[0].axisY,
-      chipLabels: prepared[0].chipLabels,
+      y,
+      height,
+      trackY: y + trackOffsetFromTop,
+      clusters,
+      labels,
+      titleLines,
     });
-    y += rowHeight + ROW_GAP;
-    for (let index = 1; index < prepared.length; index += 2) {
-      const left = prepared[index];
-      const right = prepared[index + 1];
-      const pairHeight = Math.max(left.naturalHeight, right.naturalHeight);
-      cards.push({
-        slice: left.slice,
-        box: { x: PAD, y, width: CARD_WIDTH, height: pairHeight },
-        axisLayout: left.axisLayout,
-        axisY: left.axisY,
-        chipLabels: left.chipLabels,
-      });
-      cards.push({
-        slice: right.slice,
-        box: { x: PAD + CARD_WIDTH + COL_GAP, y, width: CARD_WIDTH, height: pairHeight },
-        axisLayout: right.axisLayout,
-        axisY: right.axisY,
-        chipLabels: right.chipLabels,
-      });
-      y += pairHeight + ROW_GAP;
-    }
-  } else {
-    const bannerHeight = 112;
-    summaryCard = { x: PAD, y, width: FULL_WIDTH, height: bannerHeight, fullWidth: true };
-    y += bannerHeight + ROW_GAP;
-    for (let index = 0; index < prepared.length; index += 2) {
-      const left = prepared[index];
-      const right = prepared[index + 1];
-      const pairHeight = Math.max(left.naturalHeight, right.naturalHeight);
-      cards.push({
-        slice: left.slice,
-        box: { x: PAD, y, width: CARD_WIDTH, height: pairHeight },
-        axisLayout: left.axisLayout,
-        axisY: left.axisY,
-        chipLabels: left.chipLabels,
-      });
-      cards.push({
-        slice: right.slice,
-        box: { x: PAD + CARD_WIDTH + COL_GAP, y, width: CARD_WIDTH, height: pairHeight },
-        axisLayout: right.axisLayout,
-        axisY: right.axisY,
-        chipLabels: right.chipLabels,
-      });
-      y += pairHeight + ROW_GAP;
-    }
+    y += height;
   }
 
-  const totalHeight = y - ROW_GAP + 20 + FOOTER_HEIGHT;
-  return { width: CANVAS_WIDTH, height: totalHeight, summaryCard, cards };
+  return {
+    width: CANVAS_WIDTH,
+    height: y + FOOTER_H,
+    rows,
+  };
 }
 
-function drawSummaryCard(
+function drawBullseyeDot(ctx: CanvasRenderingContext2D, cx: number, cy: number): void {
+  ctx.beginPath();
+  ctx.arc(cx, cy, 8.5, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(173, 61, 34, 0.11)";
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, 5.5, 0, Math.PI * 2);
+  ctx.fillStyle = EXPORT_TOKENS.surface;
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, 3.6, 0, Math.PI * 2);
+  ctx.fillStyle = EXPORT_TOKENS.signal;
+  ctx.fill();
+}
+
+function drawNeighborDot(ctx: CanvasRenderingContext2D, cx: number, cy: number): void {
+  ctx.beginPath();
+  ctx.arc(cx, cy, 3.8, 0, Math.PI * 2);
+  ctx.fillStyle = EXPORT_TOKENS.surface;
+  ctx.fill();
+  ctx.strokeStyle = "#7a7368";
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+}
+
+function drawMasthead(
   ctx: CanvasRenderingContext2D,
-  card: SummaryCardLayout,
   exportData: AxisModelExportData,
+  rankings: Rankings,
   display: ExportDisplay,
   measure: TextMeasurer,
 ): void {
   const { summary } = exportData;
   const { model } = summary;
-  ctx.fillStyle = EXPORT_TOKENS.surface;
-  ctx.fillRect(card.x, card.y, card.width, card.height);
-  ctx.strokeStyle = EXPORT_TOKENS.ink;
-  ctx.lineWidth = 1;
-  ctx.strokeRect(card.x, card.y, card.width, card.height);
-  ctx.fillStyle = EXPORT_TOKENS.signal;
-  ctx.fillRect(card.x + 1, card.y + 1, 3, card.height - 2);
+  const left = PAD;
+  const right = CANVAS_WIDTH - PAD;
 
-  const rankText = model.rank == null ? "未上榜" : `#${String(model.rank).padStart(2, "0")} / ${summary.totalModels}`;
-  const compositeTitle = displayScoreLabel(display, "综合分", "综合强度", "综合占比");
-  const strongestText = summary.strongest
-    ? `${summary.strongest.title}（${summary.strongest.displayLabel} · #${summary.strongest.axisRank}/${summary.strongest.axisTotal}）`
-    : "—";
-  const weakestText = summary.weakest
-    ? `${summary.weakest.title}（${summary.weakest.displayLabel} · #${summary.weakest.axisRank}/${summary.weakest.axisTotal}）`
-    : "—";
+  // Minimal two-line masthead: title + plain rank/score on line 1, meta + dot key on line 2.
+  const titleY = 58;
+  const metaY = 84;
+  const labelFont = `400 12px ${EXPORT_TOKENS.sans}`;
+  const valueFont = `600 16px ${EXPORT_TOKENS.num}`;
 
-  if (card.fullWidth) {
-    const leftX = card.x + 18;
-    const rankFont = `700 12px ${EXPORT_TOKENS.mono}`;
-    ctx.font = `10px ${EXPORT_TOKENS.mono}`;
-    ctx.fillStyle = EXPORT_TOKENS.signal;
-    ctx.fillText("目标模型视角", leftX, card.y + 24);
-    ctx.font = rankFont;
-    ctx.fillStyle = model.rank === 1 ? EXPORT_TOKENS.signal : EXPORT_TOKENS.ink;
-    ctx.fillText(rankText, leftX + 86, card.y + 24);
+  const compLabel = displayScoreLabel(display, "综合分", "综合强度", "综合占比");
+  const compVal = summary.compositeDisplay;
+  const rankVal = model.rank == null ? "—" : `${model.rank}/${summary.totalModels}`;
 
-    const nameFont = `700 20px ${EXPORT_TOKENS.sans}`;
-    ctx.font = nameFont;
-    ctx.fillStyle = EXPORT_TOKENS.ink;
-    ctx.fillText(truncateText(model.name, 420, nameFont, measure), leftX, card.y + 58);
+  const compLabelW = measure(compLabel, labelFont);
+  const compValW = measure(compVal, valueFont);
+  const rankLabelW = measure("排名", labelFont);
+  const rankValW = measure(rankVal, valueFont);
+  const inlineGap = 6;
+  const groupGap = 24;
+  const statsTotalW = rankLabelW + inlineGap + rankValW + groupGap + compLabelW + inlineGap + compValW;
+  const nameMaxW = Math.max(220, CONTENT_W - statsTotalW - 28);
 
-    const vendorFont = `12px ${EXPORT_TOKENS.sans}`;
-    ctx.font = vendorFont;
-    ctx.fillStyle = EXPORT_TOKENS.ink3;
-    ctx.fillText(truncateText(model.vendor || "—", 420, vendorFont, measure), leftX, card.y + 84);
-
-    // Middle metrics block
-    const midX = card.x + 472;
-    ctx.strokeStyle = EXPORT_TOKENS.rule;
-    ctx.beginPath();
-    ctx.moveTo(midX - 20, card.y + 16);
-    ctx.lineTo(midX - 20, card.y + card.height - 16);
-    ctx.stroke();
-
-    ctx.font = `10px ${EXPORT_TOKENS.mono}`;
-    ctx.fillStyle = EXPORT_TOKENS.ink3;
-    ctx.fillText(compositeTitle, midX, card.y + 26);
-    ctx.fillText("计分维度", midX + 124, card.y + 26);
-    ctx.fillText("Skip", midX + 226, card.y + 26);
-
-    ctx.font = `700 20px ${EXPORT_TOKENS.mono}`;
-    ctx.fillStyle = EXPORT_TOKENS.ink;
-    ctx.fillText(summary.compositeDisplay, midX, card.y + 62);
-    ctx.font = `600 16px ${EXPORT_TOKENS.mono}`;
-    ctx.fillText(`${summary.scoredWeightedCount}/${summary.totalWeightedCount}`, midX + 124, card.y + 62);
-    ctx.fillStyle = summary.skippedCount > 0 ? EXPORT_TOKENS.signal : EXPORT_TOKENS.ink3;
-    ctx.fillText(String(summary.skippedCount), midX + 226, card.y + 62);
-
-    // Right highlights block
-    const rightX = card.x + 784;
-    ctx.strokeStyle = EXPORT_TOKENS.rule;
-    ctx.beginPath();
-    ctx.moveTo(rightX - 20, card.y + 16);
-    ctx.lineTo(rightX - 20, card.y + card.height - 16);
-    ctx.stroke();
-
-    const hlFont = `12px ${EXPORT_TOKENS.sans}`;
-    const maxHlWidth = card.x + card.width - rightX - 60;
-    ctx.font = `10px ${EXPORT_TOKENS.mono}`;
-    ctx.fillStyle = EXPORT_TOKENS.scoreHighRule;
-    ctx.fillText("优势", rightX, card.y + 38);
-    ctx.fillStyle = EXPORT_TOKENS.scoreLowRule;
-    ctx.fillText("短板", rightX, card.y + 76);
-
-    ctx.font = hlFont;
-    ctx.fillStyle = EXPORT_TOKENS.ink;
-    ctx.fillText(truncateText(strongestText, maxHlWidth, hlFont, measure), rightX + 36, card.y + 38);
-    ctx.fillText(truncateText(weakestText, maxHlWidth, hlFont, measure), rightX + 36, card.y + 76);
-    return;
+  let nameSize = 28;
+  let nameFont = `600 ${nameSize}px ${EXPORT_TOKENS.serif}`;
+  if (measure(model.name, nameFont) > nameMaxW) {
+    nameSize = 24;
+    nameFont = `600 ${nameSize}px ${EXPORT_TOKENS.serif}`;
   }
-
-  // Half-width summary card paired beside composite axis
-  const leftX = card.x + 18;
-  const innerRight = card.x + card.width - 16;
-  ctx.font = `10px ${EXPORT_TOKENS.mono}`;
-  ctx.fillStyle = EXPORT_TOKENS.signal;
-  ctx.fillText("目标模型视角", leftX, card.y + 24);
-
-  const rankFont = `700 12px ${EXPORT_TOKENS.mono}`;
-  ctx.font = rankFont;
-  ctx.fillStyle = model.rank === 1 ? EXPORT_TOKENS.signal : EXPORT_TOKENS.ink;
-  ctx.fillText(rankText, innerRight - measure(rankText, rankFont), card.y + 24);
-
-  const nameFont = `700 20px ${EXPORT_TOKENS.sans}`;
+  if (measure(model.name, nameFont) > nameMaxW) {
+    nameSize = 20;
+    nameFont = `600 ${nameSize}px ${EXPORT_TOKENS.serif}`;
+  }
+  ctx.fillStyle = EXPORT_TOKENS.ink;
   ctx.font = nameFont;
-  ctx.fillStyle = EXPORT_TOKENS.ink;
-  ctx.fillText(truncateText(model.name, card.width - 36, nameFont, measure), leftX, card.y + 54);
+  ctx.fillText(truncateText(model.name, nameMaxW, nameFont, measure), left, titleY);
 
-  const vendorFont = `12px ${EXPORT_TOKENS.sans}`;
-  ctx.font = vendorFont;
+  // Right-aligned plain inline summary on the title baseline.
+  const compValX = right - compValW;
+  const compLabelX = compValX - inlineGap - compLabelW;
+  const rankValX = compLabelX - groupGap - rankValW;
+  const rankLabelX = rankValX - inlineGap - rankLabelW;
+
+  ctx.font = labelFont;
   ctx.fillStyle = EXPORT_TOKENS.ink3;
-  ctx.fillText(truncateText(model.vendor || "—", card.width - 36, vendorFont, measure), leftX, card.y + 76);
+  ctx.fillText("排名", rankLabelX, titleY);
+  ctx.fillText(compLabel, compLabelX, titleY);
+  ctx.font = valueFont;
+  ctx.fillStyle = EXPORT_TOKENS.ink;
+  ctx.fillText(rankVal, rankValX, titleY);
+  ctx.fillText(compVal, compValX, titleY);
 
-  ctx.strokeStyle = EXPORT_TOKENS.rule;
+  // Quiet inline dot key on the right of the metadata line.
+  const keyFont = `400 10.5px ${EXPORT_TOKENS.sans}`;
+  const keyMidY = metaY - 3.5;
+  ctx.font = keyFont;
+  const nbrW = measure("邻域", keyFont);
+  const tgtW = measure("目标", keyFont);
+  const nbrTextX = right - nbrW;
+  ctx.fillStyle = EXPORT_TOKENS.ink4;
+  ctx.fillText("邻域", nbrTextX, metaY);
+  drawNeighborDot(ctx, nbrTextX - 10, keyMidY);
+
+  const tgtTextX = nbrTextX - 28 - tgtW;
+  ctx.fillStyle = EXPORT_TOKENS.ink3;
+  ctx.fillText("目标", tgtTextX, metaY);
   ctx.beginPath();
-  ctx.moveTo(leftX, card.y + 92);
-  ctx.lineTo(innerRight, card.y + 92);
-  ctx.stroke();
+  ctx.arc(tgtTextX - 10, keyMidY, 3, 0, Math.PI * 2);
+  ctx.fillStyle = EXPORT_TOKENS.signal;
+  ctx.fill();
 
-  ctx.font = `10px ${EXPORT_TOKENS.mono}`;
-  ctx.fillStyle = EXPORT_TOKENS.ink3;
-  ctx.fillText(compositeTitle, leftX, card.y + 110);
-  ctx.fillText("计分维度", leftX + 188, card.y + 110);
-  ctx.fillText("Skip", leftX + 340, card.y + 110);
+  const legendTotalW = right - (tgtTextX - 14);
+  const subParts = [
+    ...(model.vendor ? [model.vendor] : []),
+    rankings.edition?.name ?? "综合排行",
+    ...(display.percentage ? [displayScoreLabel(display, "", "相对强度", "最高分占比")] : []),
+    ...compactPolicyTags(rankings.edition),
+    ...(summary.skippedCount > 0 ? [`${summary.skippedCount} 项 Skip`] : []),
+  ];
+  drawEditorialMeta(
+    ctx,
+    subParts,
+    left,
+    metaY,
+    `11.5px ${EXPORT_TOKENS.sans}`,
+    Math.max(160, CONTENT_W - legendTotalW - 24),
+    measure,
+    9,
+  );
 
-  ctx.font = `700 18px ${EXPORT_TOKENS.mono}`;
-  ctx.fillStyle = EXPORT_TOKENS.ink;
-  ctx.fillText(summary.compositeDisplay, leftX, card.y + 132);
-  ctx.font = `600 15px ${EXPORT_TOKENS.mono}`;
-  ctx.fillText(`${summary.scoredWeightedCount}/${summary.totalWeightedCount}`, leftX + 188, card.y + 132);
-  ctx.fillStyle = summary.skippedCount > 0 ? EXPORT_TOKENS.signal : EXPORT_TOKENS.ink3;
-  ctx.fillText(String(summary.skippedCount), leftX + 340, card.y + 132);
-
-  const hlFont = `11px ${EXPORT_TOKENS.sans}`;
-  const maxHlWidth = card.width - 78;
-  ctx.font = `10px ${EXPORT_TOKENS.mono}`;
-  ctx.fillStyle = EXPORT_TOKENS.scoreHighRule;
-  ctx.fillText("优势", leftX, card.y + 158);
-  ctx.fillStyle = EXPORT_TOKENS.scoreLowRule;
-  ctx.fillText("短板", leftX, card.y + 178);
-
-  ctx.font = hlFont;
-  ctx.fillStyle = EXPORT_TOKENS.ink;
-  ctx.fillText(truncateText(strongestText, maxHlWidth, hlFont, measure), leftX + 36, card.y + 158);
-  ctx.fillText(truncateText(weakestText, maxHlWidth, hlFont, measure), leftX + 36, card.y + 178);
+  strokeHorizontalRule(ctx, left, right, MASTHEAD_BOTTOM_Y, EXPORT_TOKENS.ruleStrong, 1);
 }
 
-function drawAxisCard(
+function drawStripRow(
   ctx: CanvasRenderingContext2D,
-  planned: PlannedAxisCard,
+  row: PlannedStripRow,
   targetSlug: string,
-  display: ExportDisplay,
   measure: TextMeasurer,
 ): void {
-  const { slice, box, axisLayout, axisY, chipLabels } = planned;
+  const { slice, y, height, trackY, clusters, labels, titleLines } = row;
   const { axis, neighborhood, localDomain } = slice;
-  const { x, y, width, height } = box;
+  const isComposite = axis.kind === "composite";
+  const left = PAD;
+  const right = CANVAS_WIDTH - PAD;
 
-  ctx.fillStyle = EXPORT_TOKENS.surface;
-  ctx.fillRect(x, y, width, height);
-  ctx.strokeStyle = EXPORT_TOKENS.ink;
-  ctx.lineWidth = 1;
-  ctx.strokeRect(x, y, width, height);
-
-  // Header band (compact 2 rows)
-  ctx.fillStyle = EXPORT_TOKENS.paper;
-  ctx.fillRect(x + 1, y + 1, width - 2, CARD_HEAD_HEIGHT - 1);
-  ctx.strokeStyle = EXPORT_TOKENS.rule;
-  ctx.beginPath();
-  ctx.moveTo(x, y + CARD_HEAD_HEIGHT);
-  ctx.lineTo(x + width, y + CARD_HEAD_HEIGHT);
-  ctx.stroke();
-
-  const innerLeft = x + 14;
-  const innerRight = x + width - 14;
-  const rankText =
-    neighborhood.axisRank != null
-      ? `#${neighborhood.axisRank}/${neighborhood.axisTotal}`
-      : neighborhood.targetStatus === "skipped"
-        ? "已跳过"
-        : "未评分";
-  const rankFont = `700 12px ${EXPORT_TOKENS.mono}`;
-  const rankWidth = measure(rankText, rankFont);
-  ctx.font = rankFont;
-  ctx.fillStyle =
-    neighborhood.axisRank === 1 || neighborhood.targetStatus === "skipped"
-      ? EXPORT_TOKENS.signal
-      : neighborhood.axisRank != null
-        ? EXPORT_TOKENS.ink
-        : EXPORT_TOKENS.ink3;
-  ctx.fillText(rankText, innerRight - rankWidth, y + 23);
-
-  const badges: Array<{ text: string; tone: "neutral" | "signal" }> = [];
-  if (axis.kind === "group") badges.push({ text: "组综合", tone: "neutral" });
-  if (axis.weightZero) badges.push({ text: "不计分", tone: "neutral" });
-  if (neighborhood.targetStatus === "skipped") badges.push({ text: "Skip", tone: "signal" });
-  if (neighborhood.targetStatus === "unrated") badges.push({ text: "未评分", tone: "neutral" });
-
-  const badgeWidths = badges.map((badge) => Math.ceil(measure(badge.text, `10px ${EXPORT_TOKENS.mono}`) + 10));
-  const totalBadgesWidth = badgeWidths.reduce((sum, w) => sum + w + 6, 0);
-
-  let cursorX = innerLeft;
-  if (axis.groupColor) {
-    ctx.fillStyle = axis.groupColor;
-    ctx.fillRect(cursorX, y + 14, 8, 8);
-    cursorX += 14;
+  // Clean uniform archival cream; only the featured composite row lifts softly onto ivory.
+  if (isComposite) {
+    ctx.fillStyle = EXPORT_TOKENS.surface;
+    ctx.fillRect(left, y, CONTENT_W, height);
   }
 
-  const titleFont = `600 13px ${EXPORT_TOKENS.sans}`;
-  const maxTitleWidth = Math.max(40, innerRight - rankWidth - 10 - totalBadgesWidth - cursorX);
-  const titleText = truncateText(axis.title, maxTitleWidth, titleFont, measure);
+  // Left rail: axis title + minimal tag only when meaningful
+  const titleFont = isComposite ? COMPOSITE_TITLE_FONT : DIMENSION_TITLE_FONT;
+  const tagText = axis.weightZero ? "不计分" : axis.kind === "group" ? "组" : "";
+  const titleLineH = 18;
+  const blockH = titleLines.length * titleLineH + (tagText ? 18 : 0);
+  const titleStartY = y + (height - blockH) / 2 + 13;
   ctx.font = titleFont;
   ctx.fillStyle = EXPORT_TOKENS.ink;
-  ctx.fillText(titleText, cursorX, y + 23);
-  cursorX += measure(titleText, titleFont) + 8;
-
-  for (let index = 0; index < badges.length; index += 1) {
-    const badge = badges[index];
-    const used = drawBadge(ctx, cursorX, y + 9, badge.text, badge.tone, measure);
-    cursorX += used + 6;
+  titleLines.forEach((line, i) => {
+    ctx.fillText(line, left + (isComposite ? 16 : 4), titleStartY + i * titleLineH);
+  });
+  if (tagText) {
+    const tagY = titleStartY + titleLines.length * titleLineH - 8;
+    const tagFont = `500 10px ${EXPORT_TOKENS.sans}`;
+    ctx.font = tagFont;
+    const tw = Math.ceil(measure(tagText, tagFont) + 10);
+    fillRoundedRect(ctx, left + 4, tagY, tw, 16, 2.5, EXPORT_TOKENS.band);
+    strokeRoundedRect(ctx, left + 4, tagY, tw, 16, 2.5, EXPORT_TOKENS.rule, 0.75);
+    ctx.fillStyle = EXPORT_TOKENS.ink3;
+    ctx.fillText(tagText, left + 9, tagY + 11.5);
   }
 
-  // Row 2 metadata strip
-  const metaFont = `10px ${EXPORT_TOKENS.mono}`;
-  ctx.font = metaFont;
-  ctx.fillStyle = EXPORT_TOKENS.ink3;
-  const metaLeft =
-    axis.effectiveBaselineMax != null
-      ? `基准 ${formatDimension(axis.effectiveBaselineMax)}`
-      : axis.subtitle || (axis.isPercentage ? displayScoreLabel(display, "", "相对强度", "最高分占比") : "实际分");
-  const rangeText = `${formatAxisTick(localDomain.min, axis.isPercentage)} – ${formatAxisTick(localDomain.max, axis.isPercentage)}`;
-  ctx.fillText(metaLeft, innerLeft, y + 43);
-  ctx.fillText(rangeText, innerRight - measure(rangeText, metaFont), y + 43);
-
-  // Plot area
-  const plotTop = y + CARD_HEAD_HEIGHT;
-  const footerTop = y + height - CARD_FOOT_HEIGHT;
-
-  if (!axisLayout || neighborhood.windowOrder.length === 0) {
-    const emptyFont = `12px ${EXPORT_TOKENS.sans}`;
-    const emptyText = "当前维度暂无已评分模型";
-    ctx.font = emptyFont;
-    ctx.fillStyle = EXPORT_TOKENS.ink3;
-    ctx.fillText(emptyText, x + (width - measure(emptyText, emptyFont)) / 2, (plotTop + footerTop) / 2 + 4);
+  // Center track
+  if (neighborhood.windowOrder.length === 0) {
+    ctx.font = `400 12px ${EXPORT_TOKENS.sans}`;
+    ctx.fillStyle = EXPORT_TOKENS.ink4;
+    ctx.fillText("暂无评分", TRACK_MIN_X, trackY + 4);
   } else {
-    const absAxisY = plotTop + axisY;
-    const axisLeft = x + PLOT_PAD_X;
-    const axisRight = x + width - PLOT_PAD_X;
+    // Whisper-light track baseline & muted neighborhood span line
+    strokeHorizontalRule(ctx, TRACK_MIN_X, TRACK_MAX_X, trackY, EXPORT_TOKENS.track, 1.25);
 
-    // Axis line
-    ctx.strokeStyle = EXPORT_TOKENS.ink;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(axisLeft, absAxisY);
-    ctx.lineTo(axisRight, absAxisY);
-    ctx.stroke();
+    if (clusters.length >= 2) {
+      const spanMin = clusters[0].x;
+      const spanMax = clusters[clusters.length - 1].x;
+      if (spanMax > spanMin) {
+        fillRoundedRect(ctx, spanMin, trackY - 1.5, spanMax - spanMin, 3, 1.5, EXPORT_TOKENS.trackSpan);
+      }
+    }
 
-    // Ticks
+    // Outside-window micro arrows
+    const edgeFont = `500 10px ${EXPORT_TOKENS.num}`;
+    ctx.font = edgeFont;
+    ctx.fillStyle = EXPORT_TOKENS.ink4;
+    if (neighborhood.lowerOutsideCount > 0) {
+      const note = `←${neighborhood.lowerOutsideCount}`;
+      ctx.fillText(note, TRACK_MIN_X - 10 - measure(note, edgeFont), trackY + 3.5);
+    }
+    if (neighborhood.higherOutsideCount > 0) {
+      ctx.fillText(`${neighborhood.higherOutsideCount}→`, TRACK_MAX_X + 10, trackY + 3.5);
+    }
+
+    // Quiet ticks below the track line
     const ticks = pickAxisTicks(localDomain.min, localDomain.max, 5);
-    const tickFont = `10px ${EXPORT_TOKENS.mono}`;
-    ctx.font = tickFont;
+    const tickFont = `400 9.5px ${EXPORT_TOKENS.num}`;
     ctx.strokeStyle = EXPORT_TOKENS.rule;
+    ctx.lineWidth = 1;
     for (const tick of ticks.minor) {
-      const tickX = x + scoreToPixelX(tick, localDomain.min, localDomain.max, width, PLOT_PAD_X);
+      const tx = TRACK_COL_X + scoreToPixelX(tick, localDomain.min, localDomain.max, TRACK_COL_W, TRACK_PAD_X);
       ctx.beginPath();
-      ctx.moveTo(tickX, absAxisY);
-      ctx.lineTo(tickX, absAxisY + 4);
+      ctx.moveTo(tx, trackY + 4);
+      ctx.lineTo(tx, trackY + 7);
       ctx.stroke();
     }
+    ctx.font = tickFont;
+    let lastTickRight = Number.NEGATIVE_INFINITY;
     for (const tick of ticks.major) {
-      const tickX = x + scoreToPixelX(tick, localDomain.min, localDomain.max, width, PLOT_PAD_X);
-      ctx.strokeStyle = EXPORT_TOKENS.ink;
+      const tx = TRACK_COL_X + scoreToPixelX(tick, localDomain.min, localDomain.max, TRACK_COL_W, TRACK_PAD_X);
+      ctx.strokeStyle = EXPORT_TOKENS.ruleStrong;
       ctx.beginPath();
-      ctx.moveTo(tickX, absAxisY);
-      ctx.lineTo(tickX, absAxisY + 7);
+      ctx.moveTo(tx, trackY + 4);
+      ctx.lineTo(tx, trackY + 9);
       ctx.stroke();
 
-      const label = formatAxisTick(tick, axis.isPercentage);
-      const labelW = measure(label, tickFont);
-      const clampedX = Math.max(x + PLOT_EDGE_PAD, Math.min(x + width - PLOT_EDGE_PAD - labelW, tickX - labelW / 2));
-      ctx.fillStyle = EXPORT_TOKENS.ink3;
-      ctx.fillText(label, clampedX, absAxisY + 19);
+      const tLabel = formatAxisTick(tick, axis.isPercentage);
+      const lw = measure(tLabel, tickFont);
+      const lx = Math.max(TRACK_MIN_X - 8, Math.min(TRACK_MAX_X + 8 - lw, tx - lw / 2));
+      if (lx > lastTickRight + 8) {
+        ctx.fillStyle = EXPORT_TOKENS.ink4;
+        ctx.fillText(tLabel, lx, trackY + 20);
+        lastTickRight = lx + lw;
+      }
     }
 
-    // Draw non-target stems & chips first, target last so it stays prominent
-    const orderedItems = [
-      ...axisLayout.items.filter((item) => item.slug !== targetSlug),
-      ...axisLayout.items.filter((item) => item.slug === targetSlug),
-    ];
-
-    for (const item of orderedItems) {
-      const point = axis.pointsBySlug[item.slug];
-      if (!point) continue;
-      const isTarget = item.slug === targetSlug;
-      const chipX = x + item.left;
-      const chipTop = plotTop + PLOT_TOP_MARGIN + item.lane * PLOT_LANE_HEIGHT;
-      const stemX = x + item.x;
-
-      // Stem & dot
-      ctx.strokeStyle = isTarget ? EXPORT_TOKENS.signal : EXPORT_TOKENS.ink3;
-      ctx.lineWidth = isTarget ? 2 : 1;
+    // Z-Layer 1: whisper-thin vertical leader lines (deep charcoal for target, pale stone for neighbors).
+    for (const label of labels) {
+      const targetBottom = trackY + label.top + label.height;
+      ctx.strokeStyle = label.kind === "target-pill" ? EXPORT_TOKENS.ink : EXPORT_TOKENS.ruleStrong;
+      ctx.lineWidth = label.kind === "target-pill" ? 1.1 : 0.8;
       ctx.beginPath();
-      ctx.moveTo(stemX, chipTop + PLOT_CHIP_HEIGHT);
-      ctx.lineTo(stemX, absAxisY);
+      ctx.moveTo(label.cluster.x, trackY - (label.kind === "target-pill" ? 5.5 : 4));
+      ctx.lineTo(label.cluster.x, targetBottom);
       ctx.stroke();
+    }
 
-      ctx.beginPath();
-      ctx.arc(stemX, absAxisY, isTarget ? 4 : 2.5, 0, Math.PI * 2);
-      ctx.fillStyle = isTarget ? EXPORT_TOKENS.signal : EXPORT_TOKENS.surface;
-      ctx.fill();
-      ctx.strokeStyle = isTarget ? EXPORT_TOKENS.signal : EXPORT_TOKENS.ink3;
-      ctx.lineWidth = isTarget ? 1.5 : 1;
-      ctx.stroke();
-
-      // Chip box
-      ctx.fillStyle = isTarget ? EXPORT_TOKENS.signalSoft : EXPORT_TOKENS.paper;
-      ctx.fillRect(chipX, chipTop, item.width, PLOT_CHIP_HEIGHT);
-      ctx.strokeStyle = isTarget ? EXPORT_TOKENS.signal : EXPORT_TOKENS.rule;
-      ctx.lineWidth = isTarget ? 1.5 : 1;
-      ctx.strokeRect(chipX, chipTop, item.width, PLOT_CHIP_HEIGHT);
-      if (isTarget) {
-        ctx.fillStyle = EXPORT_TOKENS.signal;
-        ctx.fillRect(chipX, chipTop, 3, PLOT_CHIP_HEIGHT);
+    // Z-Layer 2: hollow neighbor pearls first, subtle vermilion jewel dot on top.
+    for (const cluster of clusters) {
+      if (!cluster.isTargetCluster) {
+        drawNeighborDot(ctx, cluster.x, trackY);
       }
-
-      // Chip text & optional tone fill on score
-      const nameFont = `${isTarget ? "700 " : ""}11px ${EXPORT_TOKENS.sans}`;
-      const scoreFont = `${isTarget ? "700 " : ""}11px ${EXPORT_TOKENS.mono}`;
-      const label = chipLabels[item.slug] ?? point.name;
-      const textY = chipTop + 16;
-      const nameX = chipX + (isTarget ? 8 : 6);
-      ctx.font = nameFont;
-      ctx.fillStyle = isTarget ? EXPORT_TOKENS.ink : EXPORT_TOKENS.ink2;
-      ctx.fillText(label, nameX, textY);
-
-      const scoreW = measure(point.displayLabel, scoreFont);
-      const scoreX = chipX + item.width - 6 - scoreW;
-      if (display.emphasis && point.tone) {
-        ctx.fillStyle = toneFill(point.tone.direction, point.tone.strength);
-        ctx.fillRect(scoreX - 3, chipTop + 3, scoreW + 6, PLOT_CHIP_HEIGHT - 6);
-        ctx.fillStyle = point.tone.direction === "low" ? EXPORT_TOKENS.scoreLowRule : EXPORT_TOKENS.scoreHighRule;
-        ctx.fillRect(scoreX, chipTop + PLOT_CHIP_HEIGHT - 4, scoreW, 2);
+    }
+    for (const cluster of clusters) {
+      if (cluster.isTargetCluster) {
+        drawBullseyeDot(ctx, cluster.x, trackY);
       }
-      ctx.font = scoreFont;
-      ctx.fillStyle = isTarget && !(display.emphasis && point.tone) ? EXPORT_TOKENS.signal : EXPORT_TOKENS.ink;
-      ctx.fillText(point.displayLabel, scoreX, textY);
+    }
+
+    // Z-Layer 3: unboxed neighbor labels first, sleek charcoal target capsule pill last.
+    const neighborNameFont = NEIGHBOR_NAME_FONT;
+    const neighborScoreFont = NEIGHBOR_SCORE_FONT;
+    const tieFont = TIE_FONT;
+    const targetScoreFont = TARGET_SCORE_FONT;
+
+    for (const label of labels) {
+      const topY = trackY + label.top;
+      if (label.kind === "neighbor") {
+        const entry = label.lines[0];
+        ctx.font = neighborNameFont;
+        ctx.fillStyle = EXPORT_TOKENS.ink3;
+        ctx.fillText(entry.name, label.left, topY + 11);
+        const nw = measure(entry.name, neighborNameFont);
+        ctx.font = neighborScoreFont;
+        ctx.fillStyle = EXPORT_TOKENS.ink;
+        ctx.fillText(entry.score, label.left + nw + 6, topY + 11);
+      } else if (label.kind === "tie-list") {
+        let ly = topY + 11;
+        for (const entry of label.lines) {
+          ctx.font = tieFont;
+          ctx.fillStyle = EXPORT_TOKENS.ink3;
+          ctx.fillText(entry.name, label.left, ly);
+          if (entry.score) {
+            const nw = measure(entry.name, tieFont);
+            ctx.font = neighborScoreFont;
+            ctx.fillStyle = EXPORT_TOKENS.ink;
+            ctx.fillText(entry.score, label.left + nw + 6, ly);
+          }
+          ly += 13.5;
+        }
+      }
+    }
+
+    for (const label of labels) {
+      if (label.kind !== "target-pill") continue;
+      const topY = trackY + label.top;
+      const width = label.right - label.left;
+      fillRoundedRect(ctx, label.left, topY, width, label.height, 10, EXPORT_TOKENS.ink);
+      ctx.font = targetScoreFont;
+      const sw = measure(label.lines[0].score, targetScoreFont);
+      ctx.fillStyle = EXPORT_TOKENS.surface;
+      ctx.fillText(label.lines[0].score, label.left + (width - sw) / 2, topY + 13.5);
     }
   }
 
-  // Footer band
-  ctx.fillStyle = EXPORT_TOKENS.paper;
-  ctx.fillRect(x + 1, footerTop, width - 2, CARD_FOOT_HEIGHT - 1);
-  ctx.strokeStyle = EXPORT_TOKENS.rule;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(x, footerTop);
-  ctx.lineTo(x + width, footerTop);
-  ctx.stroke();
-
-  const footFont = `10px ${EXPORT_TOKENS.mono}`;
-  ctx.font = footFont;
-  const footTextY = footerTop + 18;
-  if (neighborhood.windowOrder.length > 0) {
-    const leftNote =
-      neighborhood.lowerOutsideCount > 0 ? `← 低分侧还有 ${neighborhood.lowerOutsideCount} 个` : "已含最低分";
-    ctx.fillStyle = EXPORT_TOKENS.ink3;
-    ctx.fillText(leftNote, innerLeft, footTextY);
-  }
-
+  // Right rail: poised deep-ink score + quiet italic serif rank
+  const rx = right - (isComposite ? 16 : 4);
+  const targetPoint = axis.pointsBySlug[targetSlug];
   if (neighborhood.targetStatus === "skipped") {
-    const note =
-      neighborhood.windowOrder.length > 0
-        ? `目标模型已跳过 · 以上为前 ${neighborhood.windowOrder.length} 名参考`
-        : "目标模型已跳过";
-    ctx.fillStyle = EXPORT_TOKENS.signal;
-    ctx.fillText(note, innerRight - measure(note, footFont), footTextY);
+    const tag = "Skip";
+    const font = `500 11px ${EXPORT_TOKENS.sans}`;
+    ctx.font = font;
+    const tw = measure(tag, font) + 14;
+    fillRoundedRect(ctx, rx - tw, trackY - 11, tw, 20, 10, EXPORT_TOKENS.band);
+    strokeRoundedRect(ctx, rx - tw, trackY - 11, tw, 20, 10, EXPORT_TOKENS.ruleStrong, 0.75);
+    ctx.fillStyle = EXPORT_TOKENS.ink3;
+    ctx.fillText(tag, rx - tw + 7, trackY + 3);
+    if (neighborhood.windowOrder.length > 0) {
+      const hint = `前 ${neighborhood.windowOrder.length}`;
+      ctx.font = `400 10px ${EXPORT_TOKENS.sans}`;
+      ctx.fillStyle = EXPORT_TOKENS.ink4;
+      ctx.fillText(hint, rx - measure(hint, ctx.font), trackY + 21);
+    }
   } else if (neighborhood.targetStatus === "unrated") {
-    const note =
-      neighborhood.windowOrder.length > 0
-        ? `目标模型未评分 · 以上为前 ${neighborhood.windowOrder.length} 名参考`
-        : "目标模型未评分";
-    ctx.fillStyle = EXPORT_TOKENS.ink3;
-    ctx.fillText(note, innerRight - measure(note, footFont), footTextY);
-  } else if (neighborhood.windowOrder.length > 0) {
-    const rightNote =
-      neighborhood.higherOutsideCount > 0 ? `高分侧还有 ${neighborhood.higherOutsideCount} 个 →` : "已含最高分";
-    ctx.fillStyle = EXPORT_TOKENS.ink3;
-    ctx.fillText(rightNote, innerRight - measure(rightNote, footFont), footTextY);
+    ctx.font = `400 12.5px ${EXPORT_TOKENS.sans}`;
+    ctx.fillStyle = EXPORT_TOKENS.ink4;
+    ctx.fillText("未评分", rx - measure("未评分", ctx.font), trackY + 2);
+    if (neighborhood.windowOrder.length > 0) {
+      const hint = `前 ${neighborhood.windowOrder.length}`;
+      ctx.font = `400 10px ${EXPORT_TOKENS.sans}`;
+      ctx.fillText(hint, rx - measure(hint, ctx.font), trackY + 19);
+    }
+  } else if (targetPoint) {
+    const scoreFont = isComposite
+      ? `600 18.5px ${EXPORT_TOKENS.num}`
+      : `600 15.5px ${EXPORT_TOKENS.num}`;
+    ctx.font = scoreFont;
+    ctx.fillStyle = EXPORT_TOKENS.ink;
+    ctx.fillText(targetPoint.displayLabel, rx - measure(targetPoint.displayLabel, scoreFont), trackY + 2);
+    if (neighborhood.axisRank != null) {
+      const totalStr = `/${neighborhood.axisTotal}`;
+      ctx.font = `400 10.5px ${EXPORT_TOKENS.sans}`;
+      const totalW = measure(totalStr, ctx.font);
+      ctx.fillStyle = EXPORT_TOKENS.ink4;
+      ctx.fillText(totalStr, rx - totalW, trackY + 19);
+
+      const rankStr = `#${neighborhood.axisRank}`;
+      ctx.font = `italic 600 12px ${EXPORT_TOKENS.serif}`;
+      ctx.fillStyle = neighborhood.axisRank === 1 ? EXPORT_TOKENS.signal : EXPORT_TOKENS.ink3;
+      ctx.fillText(rankStr, rx - totalW - 2 - measure(rankStr, ctx.font), trackY + 19);
+    }
   }
+
+  // Hairline row divider
+  strokeHorizontalRule(
+    ctx,
+    left,
+    right,
+    y + height,
+    isComposite ? EXPORT_TOKENS.ruleStrong : EXPORT_TOKENS.rule,
+    1,
+  );
 }
 
 /**
- * Renders a single-model neighborhood axis snapshot onto a 2x pixel-density canvas
- * using the paper-and-ink visual specification and zero weight disclosures.
+ * Renders a single-model neighborhood axis snapshot as a unified single-column
+ * editorial strip-ruler folio at 2x density with zero heat-map fills or chrome noise.
  */
 export function renderAxisExportCanvas(
   canvas: HTMLCanvasElement,
@@ -650,7 +703,8 @@ export function renderAxisExportCanvas(
   };
 
   const displays = boardDisplays(rankings.dimensions, rankings.models);
-  const exportData = buildAxisModelExportData(rankings, targetSlug, display, displays, display.emphasis);
+  // Always suppress heat-map tones on the single-model axis sheet.
+  const exportData = buildAxisModelExportData(rankings, targetSlug, display, displays, false);
   const layout = planAxisExportLayout(exportData, measure);
 
   canvas.width = layout.width * EXPORT_DENSITY;
@@ -659,51 +713,27 @@ export function renderAxisExportCanvas(
   canvas.style.height = `${layout.height}px`;
   ctx.setTransform(EXPORT_DENSITY, 0, 0, EXPORT_DENSITY, 0, 0);
 
-  // Paper background
-  ctx.fillStyle = EXPORT_TOKENS.paper;
-  ctx.fillRect(0, 0, layout.width, layout.height);
+  paintPaperGround(ctx, layout.width, layout.height);
+  drawMasthead(ctx, exportData, rankings, display, measure);
 
-  // Page header
-  ctx.fillStyle = EXPORT_TOKENS.ink;
-  ctx.font = `700 28px ${EXPORT_TOKENS.sans}`;
-  ctx.fillText(`LLM Rank · ${rankings.edition?.name ?? "综合排行"}`, PAD, 48);
-
-  const modeLabel = displayScoreLabel(display, "实际分", "相对强度", "最高分占比");
-  const rawSubtitle = `${exportData.summary.model.name} · ${modeLabel} · ${formatEditionPolicySummary(rankings.edition)}${
-    display.emphasis ? " · 低分红 → 高分蓝" : ""
-  }`;
-  const subFont = `12px ${EXPORT_TOKENS.mono}`;
-  ctx.font = subFont;
-  ctx.fillStyle = EXPORT_TOKENS.ink3;
-  ctx.fillText(truncateText(rawSubtitle, FULL_WIDTH, subFont, measure), PAD, 76);
-
-  ctx.strokeStyle = EXPORT_TOKENS.ink;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(0, HEADER_HEIGHT);
-  ctx.lineTo(layout.width, HEADER_HEIGHT);
-  ctx.stroke();
-
-  drawSummaryCard(ctx, layout.summaryCard, exportData, display, measure);
-
-  for (const plannedCard of layout.cards) {
-    drawAxisCard(ctx, plannedCard, targetSlug, display, measure);
+  for (const row of layout.rows) {
+    drawStripRow(ctx, row, targetSlug, measure);
   }
 
-  // Page footer
-  const footerLineY = layout.height - FOOTER_HEIGHT;
-  ctx.strokeStyle = EXPORT_TOKENS.ink;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(0, footerLineY);
-  ctx.lineTo(layout.width, footerLineY);
-  ctx.stroke();
-  ctx.fillStyle = EXPORT_TOKENS.ink3;
-  ctx.font = `10px ${EXPORT_TOKENS.mono}`;
-  ctx.fillText(
-    `导出时间 ${now.toISOString().slice(0, 10)} · ${displayScoreLabel(display, "加权平均", "相对强度", "最高分占比")} · 单模型邻域视角（每轴最多 5 个邻近模型）`,
+  // Quiet closing footer hairline
+  const footerLineY = layout.height - FOOTER_H;
+  strokeHorizontalRule(ctx, PAD, CANVAS_WIDTH - PAD, footerLineY, EXPORT_TOKENS.rule, 1);
+  drawEditorialMeta(
+    ctx,
+    [
+      formatExportDate(now),
+      displayScoreLabel(display, "加权平均", "相对强度", "最高分占比"),
+    ],
     PAD,
-    layout.height - 16,
+    layout.height - 17,
+    `11px ${EXPORT_TOKENS.sans}`,
+    CONTENT_W,
+    measure,
   );
 
   return layout;

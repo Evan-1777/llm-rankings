@@ -75,6 +75,10 @@ function recorder() {
     moveTo() {},
     lineTo() {},
     stroke() {},
+    closePath() {},
+    fill() {},
+    arc() {},
+    strokeRect() {},
     fillText(text: string, x: number) {
       drawn.push({ text, x, fill: state.fill });
     },
@@ -98,7 +102,7 @@ test("numeric columns draw header, values and Skip on one right anchor", () => {
   const { canvas, drawn, width } = recorder();
   renderExportCanvas(canvas, rankings, ACTUAL, new Date("2026-11-12T00:00:00Z"));
   const layout = planExportLayout(dimensions);
-  const right = (column: { x: number; width: number }) => column.x + column.width - 8;
+  const right = (column: { x: number; width: number }) => column.x + column.width - 9;
   const anchor = (text: string) => {
     const call = drawn.find((item) => item.text === text);
     assert.ok(call, `missing draw call for ${text}`);
@@ -120,7 +124,8 @@ test("numeric columns draw header, values and Skip on one right anchor", () => {
   // Rank and model stay left aligned on the column edge.
   assert.equal(drawn.find((item) => item.text === "综合排名")?.x, layout.columns[0].x);
   assert.equal(drawn.find((item) => item.text === "Alpha")?.x, layout.columns[1].x);
-  assert.ok(drawn.some((item) => item.text === "LLM Rank · 第 1 期"));
+  assert.ok(drawn.some((item) => item.text === "第 1 期"));
+  assert.ok(drawn.map((item) => item.text).join("").includes("LLM RANK"));
 });
 
 /** Group members carry fixed baselines so the exported group value is a real number. */
@@ -156,7 +161,7 @@ test("group column draws its value in the dimension format on the same anchor", 
   // Both members convert to 90, so the group averages to one decimal like the dimension columns.
   const call = drawn.find((item) => item.text === "90.0");
   assert.ok(call, `group value missing: ${drawn.map((item) => item.text).join(", ")}`);
-  assert.equal(call.x + width(call.text), group.x + group.width - 8);
+  assert.equal(call.x + width(call.text), group.x + group.width - 9);
 });
 
 /**
@@ -221,10 +226,10 @@ test("export follows the board's percentage mode", () => {
 });
 
 test("tone fill blends the board token into the paper at the rounded strength", () => {
-  assert.equal(toneFill("low", 1), "rgb(232, 154, 139)");
-  assert.equal(toneFill("high", 1), "rgb(159, 203, 210)");
-  assert.equal(toneFill("low", 0.59), "rgb(236, 189, 176)");
-  assert.equal(toneFill("high", 0.2456), "rgb(221, 230, 225)");
+  assert.equal(toneFill("low", 1), "rgb(207, 165, 146)");
+  assert.equal(toneFill("high", 1), "rgb(136, 170, 181)");
+  assert.equal(toneFill("low", 0.59), "rgb(225, 199, 184)");
+  assert.equal(toneFill("high", 0.2456), "rgb(222, 228, 225)");
 });
 
 test("export draws the board's tone on dimension and group values only", () => {
@@ -234,39 +239,41 @@ test("export draws the board's tone on dimension and group values only", () => {
   // Dimension 1 and the group have a range, the tied dimension and the composite do not.
   const fills = toned.rects.filter((rect) => rect.fill.startsWith("rgb("));
   assert.equal(fills.length, 4, `toned cells: ${fills.map((rect) => rect.fill).join(", ")}`);
-  assert.deepEqual([...new Set(fills.map((rect) => rect.fill))].sort(), ["rgb(159, 203, 210)", "rgb(232, 154, 139)"]);
-  const underlines = toned.rects.filter((rect) => rect.height === 2);
-  assert.equal(underlines.length, 4);
-  assert.deepEqual([...new Set(underlines.map((rect) => rect.fill))].sort(), ["#174f5b", "#8f1c14"]);
-  assert.ok(toned.drawn.some((item) => item.text.includes("低分红 → 高分蓝")));
+  assert.deepEqual(
+    [...new Set(fills.map((rect) => rect.fill))].sort(),
+    [toneFill("high", 0.78), toneFill("low", 0.78)].sort(),
+  );
+  assert.ok(toned.drawn.some((item) => item.text === "低"));
+  assert.ok(toned.drawn.some((item) => item.text === "高"));
+  assert.ok(!toned.drawn.some((item) => item.text.includes("低分红")));
 
   const plain = recorder();
   renderExportCanvas(plain.canvas, rankings, ACTUAL, new Date("2026-11-12T00:00:00Z"));
   assert.equal(plain.rects.filter((rect) => rect.fill.startsWith("rgb(")).length, 0);
-  assert.ok(!plain.drawn.some((item) => item.text.includes("低分红 → 高分蓝")));
+  assert.ok(!plain.drawn.some((item) => item.text === "低" || item.text === "高"));
 });
 
 test("export marks the champion by rank, not row order", () => {
   const { dimensions, rankings } = board();
   const layout = planExportLayout(dimensions);
-  const rowY = (index: number) => layout.headerHeight + 46 + index * layout.rowHeight + 28;
 
   const { canvas, rects, drawn } = recorder();
   renderExportCanvas(canvas, rankings, ACTUAL, new Date("2026-11-12T00:00:00Z"));
-  // Bravo holds rank 1 on the second row, so only that row gets the signal bar.
-  const signals = rects.filter((rect) => rect.fill === "#b92a20" && rect.width === 3);
-  assert.deepEqual(signals.map((rect) => rect.y), [rowY(1) - 14]);
-  assert.equal(drawn.find((item) => item.text === "01")?.fill, "#b92a20");
-  assert.equal(drawn.find((item) => item.text === "02")?.fill, "#14130f");
+  // Bravo holds rank 1 on the second row, so only that row gets the ivory highlight.
+  const highlights = rects.filter((rect) => rect.fill === "#fffdf7" && rect.width > 500);
+  assert.equal(highlights.length, 1);
+  assert.equal(highlights[0].y, layout.headerHeight + 44 + layout.rowHeight);
+  assert.equal(drawn.find((item) => item.text === "01")?.fill, "#ad3d22");
+  assert.equal(drawn.find((item) => item.text === "02")?.fill, "#6b655c");
 
   // A board with no ranks at all marks nothing.
   const unranked: Rankings = { ...rankings, models: rankings.models.map((model) => ({ ...model, rank: null })) };
   const plain = recorder();
   renderExportCanvas(plain.canvas, unranked, ACTUAL, new Date("2026-11-12T00:00:00Z"));
-  assert.equal(plain.rects.filter((rect) => rect.fill === "#b92a20").length, 0);
+  assert.equal(plain.rects.filter((rect) => rect.fill === "#fffdf7" && rect.width > 500).length, 0);
   const dashes = plain.drawn.filter((item) => item.text === "—");
   assert.equal(dashes.length, 2);
-  assert.ok(dashes.every((item) => item.fill === "#14130f"));
+  assert.ok(dashes.every((item) => item.fill === "#6b655c"));
 });
 
 test("layout widens instead of clipping many columns", () => {
@@ -293,7 +300,8 @@ test("export draws dynamic edition imputation summary and excludes unparticipati
   };
   const { canvas, drawn } = recorder();
   renderExportCanvas(canvas, rankings, ACTUAL, new Date("2026-11-12T00:00:00Z"));
-  assert.ok(drawn.some((item) => item.text.includes("Skip 75% 平均数 · 未评分 50% 平均数")));
+  assert.ok(drawn.some((item) => item.text === "Skip 75% 均数"));
+  assert.ok(drawn.some((item) => item.text === "未评分 50% 均数"));
   // ghost is unparticipating so group cell renders dash instead of 40.0
   assert.ok(!drawn.some((item) => item.text === "40.0"));
 
@@ -307,5 +315,6 @@ test("export draws dynamic edition imputation summary and excludes unparticipati
     ACTUAL,
     new Date("2026-11-12T00:00:00Z"),
   );
-  assert.ok(medDrawn.some((item) => item.text.includes("Skip 60% 分位数 · 未评分 50% 分位数")));
+  assert.ok(medDrawn.some((item) => item.text === "Skip 60% 分位"));
+  assert.ok(medDrawn.some((item) => item.text === "未评分 50% 分位"));
 });

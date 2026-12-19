@@ -28,7 +28,7 @@ import {
   type SortDir,
 } from "../domain/ranking";
 import { useAsyncData } from "../hooks/useAsyncData";
-import type { GeminiExportPalette } from "../lib/exportGeminiImage";
+import type { ScorecardExportPalette } from "../lib/exportScorecardImage";
 import { boardDisplays, displayScoreLabel, formatDisplayScore } from "../lib/scoreEmphasis";
 import { formatClock, rankLabel } from "../lib/format";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
@@ -339,23 +339,23 @@ export function Rankings() {
     }
   }, [data, dimensionScoreEmphasis, displayMode, exporting, toast]);
 
-  const exportGeminiImage = useCallback(async (exportOptions: {
+  const exportScorecardImage = useCallback(async (exportOptions: {
     rankings: RankingsData;
     selectedSlugs: string[];
     focusSlug: string | null;
-    palette: GeminiExportPalette;
+    palette: ScorecardExportPalette;
   }): Promise<boolean> => {
     if (exporting) return false;
     setExporting(true);
     try {
-      const { downloadGeminiRankingsImage } = await import("../lib/exportGeminiImage");
-      await downloadGeminiRankingsImage(exportOptions.rankings, {
+      const { downloadScorecardRankingsImage } = await import("../lib/exportScorecardImage");
+      await downloadScorecardRankingsImage(exportOptions.rankings, {
         selectedSlugs: exportOptions.selectedSlugs,
         focusSlug: exportOptions.focusSlug,
         palette: exportOptions.palette,
         display: displayMode,
       });
-      toast("Gemini 跑分对比图已导出");
+      toast("模型卡跑分已导出");
       return true;
     } catch (caught) {
       toast(errorMessage(caught), "error");
@@ -831,7 +831,7 @@ export function Rankings() {
             onRetryAdminRankings={() => setAdminReloadToken((token) => token + 1)}
             exporting={exporting}
             onExportBoard={exportImage}
-            onExportGemini={exportGeminiImage}
+            onExportScorecard={exportScorecardImage}
             onClose={() => setBoardExportOpen(false)}
           />
         ) : null}

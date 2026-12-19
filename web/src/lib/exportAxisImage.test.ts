@@ -97,88 +97,146 @@ function makeFixtures() {
   return { dimensions, models, rankings };
 }
 
-test("renderAxisExportCanvas balances even and odd axis counts with 2x retina output and paired row heights", () => {
+const FIXED_NOW = new Date("2026-12-06T00:00:00Z");
+
+test("renderAxisExportCanvas renders a single-column strip folio at 2x with monotonic row geometry", () => {
   const { rankings, dimensions, models } = makeFixtures();
 
-  // 4 slices (even): composite + group:核心能力 + dim:3 + dim:4 -> full-width summary banner + 2 pairs
-  const evenRec = recorder();
-  const evenLayout = renderAxisExportCanvas(evenRec.canvas, rankings, "m2", ACTUAL, new Date("2026-12-06T00:00:00Z"));
-  assert.equal(evenRec.canvas.width, 2400);
-  assert.equal(evenRec.canvas.height, evenLayout.height * 2);
-  assert.equal(evenLayout.summaryCard.fullWidth, true);
-  assert.equal(evenLayout.cards.length, 4);
-  assert.equal(evenLayout.cards[0].box.y, evenLayout.cards[1].box.y);
-  assert.equal(evenLayout.cards[0].box.height, evenLayout.cards[1].box.height);
-  assert.equal(evenLayout.cards[2].box.y, evenLayout.cards[3].box.y);
+  const rec = recorder();
+  const layout = renderAxisExportCanvas(rec.canvas, rankings, "m2", ACTUAL, FIXED_NOW);
+  assert.equal(layout.width, 1080);
+  assert.equal(rec.canvas.width, layout.width * 2);
+  assert.equal(rec.canvas.height, layout.height * 2);
+  assert.equal(layout.rows.length, 4);
+  assert.equal(layout.rows[0].slice.axis.kind, "composite");
 
-  // 3 slices (odd): drop dim:4 -> half-width summary paired with composite on row 1
+  for (let index = 0; index < layout.rows.length; index += 1) {
+    const row = layout.rows[index];
+    assert.ok(row.height > 0);
+    assert.ok(row.y + row.height <= layout.height);
+    assert.ok(row.trackY > row.y && row.trackY < row.y + row.height);
+    if (index > 0) {
+      const previous = layout.rows[index - 1];
+      assert.equal(row.y, previous.y + previous.height);
+    }
+  }
+
+  // Three slices (odd) keep the same single-column geometry.
   const oddRankings: Rankings = { ...rankings, dimensions: dimensions.slice(0, 3), models };
   const oddRec = recorder();
-  const oddLayout = renderAxisExportCanvas(oddRec.canvas, oddRankings, "m1", ACTUAL, new Date("2026-12-06T00:00:00Z"));
-  assert.equal(oddLayout.summaryCard.fullWidth, false);
-  assert.equal(oddLayout.cards.length, 3);
-  assert.equal(oddLayout.summaryCard.y, oddLayout.cards[0].box.y);
-  assert.equal(oddLayout.summaryCard.height, oddLayout.cards[0].box.height);
-  assert.equal(oddLayout.cards[1].box.y, oddLayout.cards[2].box.y);
+  const oddLayout = renderAxisExportCanvas(oddRec.canvas, oddRankings, "m1", ACTUAL, FIXED_NOW);
+  assert.equal(oddLayout.rows.length, 3);
+  assert.equal(oddRec.canvas.width, 2160);
+  assert.equal(oddRec.canvas.height, oddLayout.height * 2);
 });
 
-test("renderAxisExportCanvas omits all weight disclosures, forces group-composite, and marks target in signal red", () => {
+test("renderAxisExportCanvas omits weight disclosures and never paints heat-map fills", () => {
   const { rankings } = makeFixtures();
   const rec = recorder();
-  renderAxisExportCanvas(rec.canvas, rankings, "m2", { ...ACTUAL, emphasis: true }, new Date("2026-12-06T00:00:00Z"));
+  renderAxisExportCanvas(rec.canvas, rankings, "m2", { ...ACTUAL, emphasis: true }, FIXED_NOW);
 
   const allTexts = rec.drawn.map((item) => item.text);
   for (const text of allTexts) {
     assert.doesNotMatch(text, /总?权重/);
   }
-  assert.ok(allTexts.includes("组综合"));
-  assert.ok(allTexts.includes("不计分"));
-  assert.ok(allTexts.some((text) => text.includes("低分红 → 高分蓝")));
+  assert.ok(allTexts.some((text) => text.includes("不计分")));
+  assert.ok(!allTexts.some((text) => text.includes("低分红")));
+  assert.ok(!allTexts.some((text) => text.includes("高分蓝")));
 
-  // Target chip uses signal border (#b92a20) and signal anchor dots
-  assert.ok(rec.strokes.some((stroke) => stroke.stroke === "#b92a20"));
-  assert.ok(rec.circles.some((circle) => circle.fill === "#b92a20" && circle.r === 4));
-  // Toned emphasis fills drawn
-  assert.ok(rec.rects.some((rect) => rect.fill.startsWith("rgb(")));
+  // No blended heat-map fills exist anywhere on the axis sheet.
+  assert.equal(rec.rects.filter((rect) => rect.fill.startsWith("rgb(")).length, 0);
+
+  // Target is marked with a signal-red bullseye dot, neighbors with hollow pearls.
+  assert.ok(rec.circles.some((circle) => circle.fill === "#ad3d22" && Math.abs(circle.r - 3.6) < 1e-6));
+  assert.ok(rec.circles.some((circle) => circle.fill === "#fffdf7"));
 });
 
-test("renderAxisExportCanvas preserves cards for Skip and unrated dimensions and supports percentage modes", () => {
+test("renderAxisExportCanvas preserves Skip and unrated dimensions and supports percentage modes", () => {
   const { rankings } = makeFixtures();
   const rec = recorder();
   const layout = renderAxisExportCanvas(
     rec.canvas,
     rankings,
     "m4",
-    { percentage: true, maxShare: true, emphasis: false },
-    new Date("2026-12-06T00:00:00Z"),
+    { percentage: true, maxShare: true, emphasis: true },
+    FIXED_NOW,
   );
-  assert.equal(layout.cards.length, 4);
+  assert.equal(layout.rows.length, 4);
 
   const texts = rec.drawn.map((item) => item.text);
   assert.ok(texts.includes("Skip"));
   assert.ok(texts.includes("未评分"));
-  assert.ok(texts.includes("已跳过"));
-  assert.ok(texts.some((t) => t.includes("最高分占比")));
-  assert.ok(!texts.some((t) => t.includes("低分红 → 高分蓝")));
+  assert.ok(texts.some((text) => text.includes("最高分占比")));
+  assert.ok(!texts.some((text) => text.includes("低分红") || text.includes("高分蓝")));
   assert.equal(rec.rects.filter((rect) => rect.fill.startsWith("rgb(")).length, 0);
 });
 
-test("renderAxisExportCanvas keeps all chips within card bounds without lane collisions", () => {
+test("renderAxisExportCanvas keeps clustered neighbor scores unless identical to the target label", () => {
+  const { rankings, models } = makeFixtures();
+  // Three-way composite tie: target plus two neighbors land in one pixel cluster.
+  const sameModels = models.map((model) =>
+    model.slug === "m2" || model.slug === "m3" || model.slug === "m5" ? { ...model, score: 88.0 } : model,
+  );
+  const tieRec = recorder();
+  const tieLayout = renderAxisExportCanvas(
+    tieRec.canvas,
+    { ...rankings, models: sameModels },
+    "m2",
+    ACTUAL,
+    FIXED_NOW,
+  );
+  const tieRow = tieLayout.rows[0];
+  const tieCluster = tieRow.clusters.find(
+    (cluster) => cluster.isTargetCluster && cluster.neighborSlugs.includes("m3") && cluster.neighborSlugs.includes("m5"),
+  );
+  assert.ok(tieCluster, "m2, m3 and m5 should share the composite cluster");
+  const tieLabel = tieRow.labels.find((label) => label.kind === "tie-list");
+  assert.ok(tieLabel);
+  assert.ok(tieLabel.lines.every((line) => line.score === ""), "same-label tie hides duplicate scores");
+
+  // Nudge neighbors within the same pixel cluster but across a 2-decimal rounding boundary.
+  const adjustedModels = models.map((model) => {
+    if (model.slug === "m2") return { ...model, score: 88.249 };
+    if (model.slug === "m3") return { ...model, score: 88.244 };
+    if (model.slug === "m5") return { ...model, score: 88.241 };
+    return model;
+  });
+  const distinctRec = recorder();
+  const distinctLayout = renderAxisExportCanvas(
+    distinctRec.canvas,
+    { ...rankings, models: adjustedModels },
+    "m2",
+    ACTUAL,
+    FIXED_NOW,
+  );
+  const distinctRow = distinctLayout.rows[0];
+  const distinctCluster = distinctRow.clusters.find(
+    (cluster) => cluster.isTargetCluster && cluster.neighborSlugs.includes("m3") && cluster.neighborSlugs.includes("m5"),
+  );
+  assert.ok(distinctCluster, "distinct scores in the same pixel cluster stay clustered");
+  const distinctLabel = distinctRow.labels.find((label) => label.kind === "tie-list");
+  assert.ok(distinctLabel);
+  const gammaLine = distinctLabel.lines.find((line) => line.name.includes("Tie-Model-Gamma"));
+  assert.ok(gammaLine, "neighbor label stays visible");
+  assert.equal(gammaLine.score, "88.24", "a distinct neighbor score must not be hidden by clustering");
+});
+
+test("renderAxisExportCanvas keeps labels inside row bounds without overlap", () => {
   const { rankings } = makeFixtures();
   const rec = recorder();
-  const layout = renderAxisExportCanvas(rec.canvas, rankings, "m3", ACTUAL, new Date("2026-12-06T00:00:00Z"));
-  for (const card of layout.cards) {
-    if (!card.axisLayout) continue;
-    const byLane = new Map<number, Array<{ left: number; right: number }>>();
-    for (const item of card.axisLayout.items) {
-      assert.ok(item.left >= 14, `chip left ${item.left} clipped left border`);
-      assert.ok(item.left + item.width <= card.box.width - 14, `chip right ${item.left + item.width} clipped right border`);
-      const list = byLane.get(item.lane) ?? [];
-      for (const prev of list) {
-        assert.ok(item.left >= prev.right || item.left + item.width <= prev.left, "chips overlap in same lane");
+  const layout = renderAxisExportCanvas(rec.canvas, rankings, "m3", ACTUAL, FIXED_NOW);
+  for (const row of layout.rows) {
+    for (const label of row.labels) {
+      assert.ok(label.left >= 0, `label left ${label.left} clipped`);
+      assert.ok(label.right <= layout.width, `label right ${label.right} clipped`);
+      assert.ok(row.trackY + label.top >= row.y, "label top clipped above row");
+      assert.ok(row.trackY + label.top + label.height <= row.trackY, "label overlaps track");
+      for (const other of row.labels) {
+        if (other === label) continue;
+        const horiz = label.left - 8 < other.right && label.right + 8 > other.left;
+        const vert = label.top - 4 < other.top + other.height && label.top + label.height + 4 > other.top;
+        assert.ok(!(horiz && vert), "labels overlap in the same row");
       }
-      list.push({ left: item.left, right: item.left + item.width });
-      byLane.set(item.lane, list);
     }
   }
 });

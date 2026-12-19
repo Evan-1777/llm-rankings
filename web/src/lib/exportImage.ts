@@ -3,13 +3,13 @@ import {
   boardColumns,
   dimensionKey,
   formatDimension,
-  formatEditionPolicySummary,
   groupKey,
   groupValue,
   snapshotBaselines,
   type DimensionGroup,
 } from "../domain/ranking.ts";
 import {
+  barPercent,
   boardDisplays,
   displayScoreLabel,
   formatDisplayScore,
@@ -18,33 +18,49 @@ import {
   type ScoreRange,
   type ScoreTone,
 } from "./scoreEmphasis.ts";
-
 import {
+  compactPolicyTags,
   createExportCanvas,
   downloadCanvasAsPng,
+  drawDiamond,
+  drawEditorialMeta,
+  drawEmphasisLegend,
+  drawMastheadEngraving,
+  drawTrackedText,
   EXPORT_DENSITY,
   EXPORT_TOKENS,
+  fillRoundedRect,
   formatExportDate,
+  paintPaperGround,
+  strokeHorizontalRule,
   toneFill,
+  truncateText,
+  wrapBalancedLines,
+  type TextMeasurer,
 } from "./exportCanvas.ts";
 
 export { EXPORT_DENSITY, EXPORT_TOKENS, toneFill, downloadCanvasAsPng };
 
-const PAD = 24;
+const PAD = 40;
+const HEADER_HEIGHT = 152;
+const FOOTER_HEIGHT = 54;
+const COL_HEAD_LINE_H = 16;
+const MODEL_LINE_H = 19;
 
-/** The board's value chip: 13px mono in a 1.5 line box, 5px vertical and 9px horizontal padding, 58px minimum width. */
+/** Refined board value chip aligned with the warm-paper broadsheet. */
 const VALUE_BOX = {
   fontSize: 13,
-  height: 13 * 1.5 + 5 * 2,
-  minWidth: 58,
-  padX: 9,
-  /** Distance from the chip's right edge to its text, and the board's underline gap. */
-  textInset: 8,
+  height: 29,
+  minWidth: 62,
+  padX: 10,
+  /** Distance from the chip's right edge to its text, shared with the column header anchor. */
+  textInset: 9,
+  radius: 3,
 };
 
 /** Display settings of the board the image is exported from. */
 export interface ExportDisplay extends ScoreDisplayMode {
-  /** Browser preference: the board's red-blue tone behind read-only dimension and group values. */
+  /** Browser preference: low-saturation tone behind read-only dimension and group values. */
   emphasis: boolean;
 }
 
@@ -70,27 +86,26 @@ interface ExportLayout {
  * Column set and coordinates of the exported board. It always covers every
  * enabled column, independent of which columns the viewport hides.
  */
-export function planExportLayout(dimensions: RankingDimension[], preferredWidth = 1200): ExportLayout {
+export function planExportLayout(dimensions: RankingDimension[], preferredWidth = 1280): ExportLayout {
   const { columns: orderedColumns } = boardColumns(dimensions);
   const plans: Omit<ExportColumn, "x">[] = [
-    { key: "rank", label: "综合排名", width: 72, kind: "rank" },
-    { key: "model", label: "模型", width: 260, kind: "model" },
-    { key: "score", label: "综合分", width: 96, kind: "score" },
+    { key: "rank", label: "综合排名", width: 78, kind: "rank" },
+    { key: "model", label: "模型", width: 280, kind: "model" },
+    { key: "score", label: "综合分", width: 118, kind: "score" },
     ...orderedColumns.map((column): Omit<ExportColumn, "x"> =>
       column.kind === "group"
         ? { key: groupKey(column.group.name), label: column.group.name, width: 120, kind: "group", group: column.group }
         : {
             key: dimensionKey(column.dimension.id),
             label: column.dimension.name,
-            width: 100,
+            width: 110,
             kind: "dimension",
             dimension: column.dimension,
           },
     ),
   ];
 
-  // Stretch the rating columns over the leftover width so the table fills the
-  // canvas instead of packing everything against the left edge.
+  // Stretch rating columns over surplus width so the matrix fills the broadsheet evenly.
   const flexible = plans.filter((column) => column.kind !== "rank" && column.kind !== "model" && column.kind !== "score");
   const minimum = plans.reduce((sum, column) => sum + column.width, 0);
   const surplus = preferredWidth - PAD * 2 - minimum;
@@ -103,40 +118,44 @@ export function planExportLayout(dimensions: RankingDimension[], preferredWidth 
     columns.push({ ...column, x });
     x += column.width;
   }
-  return { width: Math.max(preferredWidth, x + PAD), columns, rowHeight: 44, headerHeight: 112 };
+  return { width: Math.max(preferredWidth, x + PAD), columns, rowHeight: 58, headerHeight: HEADER_HEIGHT };
 }
 
 /**
- * Draws one read-only score the way the board renders it: right aligned on the
- * column anchor, inside the value chip's tone fill and underline when it has one.
+ * Draws one read-only score right-aligned on the column anchor, inside a soft
+ * muted tone pill and subtle bottom rule when score emphasis is active.
  */
 function drawValue(
   ctx: CanvasRenderingContext2D,
   column: ExportColumn,
-  y: number,
+  centerY: number,
   text: string,
   tone: ScoreTone | null,
 ): void {
-  ctx.font = `${VALUE_BOX.fontSize}px ${EXPORT_TOKENS.mono}`;
+  const font = `500 ${VALUE_BOX.fontSize}px ${EXPORT_TOKENS.num}`;
+  ctx.font = font;
   const width = ctx.measureText(text).width;
   const rightEdge = column.x + column.width - VALUE_BOX.textInset;
   const left = rightEdge - width;
+  const textY = centerY + 4;
   if (tone) {
     const boxWidth = Math.max(VALUE_BOX.minWidth, width + VALUE_BOX.padX * 2);
-    // The chip centres its line box on the text, so the box sits 0.3em above the baseline.
-    const boxTop = y - VALUE_BOX.fontSize * 0.3 - VALUE_BOX.height / 2;
-    ctx.fillStyle = toneFill(tone.direction, tone.strength);
-    ctx.fillRect(rightEdge + VALUE_BOX.padX - boxWidth, boxTop, boxWidth, VALUE_BOX.height);
+    const boxTop = centerY - VALUE_BOX.height / 2;
+    fillRoundedRect(
+      ctx,
+      rightEdge + VALUE_BOX.padX - boxWidth,
+      boxTop,
+      boxWidth,
+      VALUE_BOX.height,
+      VALUE_BOX.radius,
+      toneFill(tone.direction, tone.strength * 0.78),
+    );
   }
   ctx.fillStyle = EXPORT_TOKENS.ink;
-  ctx.fillText(text, left, y);
-  if (tone) {
-    ctx.fillStyle = tone.direction === "low" ? EXPORT_TOKENS.scoreLowRule : EXPORT_TOKENS.scoreHighRule;
-    ctx.fillRect(left, y + 4, width, 2);
-  }
+  ctx.fillText(text, left, textY);
 }
 
-/** Draws the rankings board onto the canvas at 2x density, following the board's display settings. */
+/** Draws the rankings board onto the canvas at 2x density as a warm-paper broadsheet. */
 export function renderExportCanvas(
   canvas: HTMLCanvasElement,
   rankings: Rankings,
@@ -149,114 +168,270 @@ export function renderExportCanvas(
   const rows = rankings.models;
   const toneOf = (value: number | null | undefined, range: ScoreRange | null) =>
     display.emphasis ? scoreEmphasisTone(value, range) : null;
-  const height = layout.headerHeight + 52 + rows.length * layout.rowHeight + 44;
+
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("当前浏览器不支持画布导出");
+  const measure: TextMeasurer = (text, font) => {
+    ctx.font = font;
+    return ctx.measureText(text).width;
+  };
+
+  // Pre-wrap column headers so long CJK dimension names never collide.
+  const headFontFor = (column: ExportColumn) =>
+    column.kind === "score"
+      ? `600 11.5px ${EXPORT_TOKENS.sans}`
+      : column.kind === "group" || column.kind === "dimension"
+        ? `500 11.5px ${EXPORT_TOKENS.sans}`
+        : `400 11.5px ${EXPORT_TOKENS.sans}`;
+
+  const headerLines = layout.columns.map((column) => {
+    const label = column.kind === "score" ? displayScoreLabel(display, column.label, "综合强度", "综合占比") : column.label;
+    const maxW =
+      column.kind === "rank" || column.kind === "model"
+        ? column.width - 10
+        : column.width - VALUE_BOX.textInset - 8;
+    const lines = wrapBalancedLines(label, Math.max(44, maxW), headFontFor(column), measure).slice(0, 2);
+    return lines;
+  });
+  const maxHeaderLines = Math.max(1, ...headerLines.map((lines) => lines.length));
+  const tableHeadHeight = maxHeaderLines > 1 ? 56 : 44;
+
+  // Pre-wrap long model names cleanly (max 2 lines) so they never encroach on the composite score.
+  const modelFont = `600 14px ${EXPORT_TOKENS.sans}`;
+  const rowPlans = rows.map((model) => {
+    const modelCol = layout.columns[1];
+    const maxNameW = Math.max(120, modelCol.width - 24);
+    const wrapped = wrapBalancedLines(model.name, maxNameW, modelFont, measure);
+    let lines = wrapped;
+    if (wrapped.length > 2) {
+      lines = [wrapped[0], truncateText(wrapped.slice(1).join(""), maxNameW, modelFont, measure)];
+    }
+    const rowHeight = lines.length > 1 ? 74 : model.vendor ? layout.rowHeight : 48;
+    return { model, lines, rowHeight };
+  });
+
+  const bodyHeight = rowPlans.reduce((sum, item) => sum + item.rowHeight, 0);
+  const headRuleY = layout.headerHeight;
+  const bodyTopY = headRuleY + tableHeadHeight;
+  const tableBottomY = bodyTopY + bodyHeight;
+  const height = tableBottomY + 14 + FOOTER_HEIGHT;
+
   canvas.width = layout.width * EXPORT_DENSITY;
   canvas.height = height * EXPORT_DENSITY;
   canvas.style.width = `${layout.width}px`;
   canvas.style.height = `${height}px`;
-
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("当前浏览器不支持画布导出");
   ctx.setTransform(EXPORT_DENSITY, 0, 0, EXPORT_DENSITY, 0, 0);
 
-  ctx.fillStyle = EXPORT_TOKENS.paper;
-  ctx.fillRect(0, 0, layout.width, height);
+  paintPaperGround(ctx, layout.width, height);
 
+  const tableLeft = PAD;
+  const tableRight = layout.width - PAD;
+  const showEngraving = layout.width >= 960;
+  const engravingW = 286;
+  const engravingH = 76;
+  const titleMaxW = showEngraving ? layout.width - PAD * 2 - engravingW - 36 : layout.width - PAD * 2;
+
+  if (showEngraving) {
+    drawMastheadEngraving(ctx, tableRight, 26, engravingW, engravingH);
+  }
+
+  // Masthead eyebrow & brand wordmark
+  drawDiamond(ctx, tableLeft + 4, 38, 3.5, EXPORT_TOKENS.vermilion);
+  ctx.fillStyle = EXPORT_TOKENS.ink2;
+  drawTrackedText(
+    ctx,
+    "LLM RANK",
+    tableLeft + 14,
+    42,
+    1.8,
+    measure,
+    `600 11.5px ${EXPORT_TOKENS.sans}`,
+  );
+
+  // Editorial serif title aligned strictly to column 1.
+  const editionTitle = rankings.edition?.name ?? "综合排行";
+  let titleSize = 36;
+  let titleFont = `600 ${titleSize}px ${EXPORT_TOKENS.serif}`;
+  if (measure(editionTitle, titleFont) > titleMaxW) {
+    titleSize = 30;
+    titleFont = `600 ${titleSize}px ${EXPORT_TOKENS.serif}`;
+  }
   ctx.fillStyle = EXPORT_TOKENS.ink;
-  ctx.font = `700 30px ${EXPORT_TOKENS.sans}`;
-  ctx.fillText(`LLM Rank · ${rankings.edition?.name ?? "综合排行"}`, PAD, 52);
-  ctx.fillStyle = EXPORT_TOKENS.ink3;
-  ctx.font = `12px ${EXPORT_TOKENS.mono}`;
-  const groupCount = layout.columns.filter((column) => column.kind === "group").length;
-  const info = `${rows.length} 个模型 · ${rankings.dimensions.length} 个维度 · ${groupCount} 个维度组 · ${formatEditionPolicySummary(rankings.edition)}`;
-  ctx.fillText(display.emphasis ? `${info} · 低分红 → 高分蓝` : info, PAD, 78);
+  ctx.font = titleFont;
+  ctx.fillText(truncateText(editionTitle, titleMaxW, titleFont, measure), tableLeft, 92);
 
-  const headRule = layout.headerHeight;
-  ctx.strokeStyle = EXPORT_TOKENS.ink;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(0, headRule);
-  ctx.lineTo(layout.width, headRule);
-  ctx.stroke();
+  // Metadata row with vermilion `/` separators (omit default `exclude` boilerplate).
+  const groupCount = layout.columns.filter((column) => column.kind === "group").length;
+  const metaParts = [
+    `${rows.length} 模型`,
+    `${rankings.dimensions.length} 维度`,
+    ...(groupCount > 0 ? [`${groupCount} 组`] : []),
+    ...compactPolicyTags(rankings.edition),
+  ];
+  const metaFont = `12px ${EXPORT_TOKENS.sans}`;
+  const legendReserved = display.emphasis ? 92 : 0;
+  drawEditorialMeta(
+    ctx,
+    metaParts,
+    tableLeft,
+    126,
+    metaFont,
+    tableRight - tableLeft - legendReserved,
+    measure,
+  );
+
+  if (display.emphasis) {
+    drawEmphasisLegend(ctx, tableRight, 126, `11px ${EXPORT_TOKENS.sans}`, measure);
+  }
+
+  // Quiet single hairline rule under masthead (no heavy double black bar).
+  strokeHorizontalRule(ctx, tableLeft, tableRight, headRuleY, EXPORT_TOKENS.ruleStrong, 1);
 
   const right = (column: ExportColumn) => column.x + column.width - VALUE_BOX.textInset;
-  ctx.font = `10px ${EXPORT_TOKENS.mono}`;
-  for (const column of layout.columns) {
-    ctx.fillStyle = EXPORT_TOKENS.ink;
-    // The composite header names the active percentage mode, like the board's.
-    const label = column.kind === "score" ? displayScoreLabel(display, column.label, "综合强度", "综合占比") : column.label;
-    // Numeric headers share the right anchor of the values below them.
-    const x = column.kind === "rank" || column.kind === "model" ? column.x : right(column) - ctx.measureText(label).width;
-    ctx.fillText(label, x, headRule + 28);
-  }
-  ctx.beginPath();
-  ctx.moveTo(0, headRule + 40);
-  ctx.lineTo(layout.width, headRule + 40);
-  ctx.stroke();
+  layout.columns.forEach((column, colIdx) => {
+    const lines = headerLines[colIdx];
+    const font = headFontFor(column);
+    ctx.font = font;
+    ctx.fillStyle =
+      column.kind === "score"
+        ? EXPORT_TOKENS.ink
+        : column.kind === "group" || column.kind === "dimension"
+          ? EXPORT_TOKENS.ink2
+          : EXPORT_TOKENS.ink3;
+    const totalH = lines.length * COL_HEAD_LINE_H;
+    const startBaselineY = headRuleY + (tableHeadHeight - totalH) / 2 + 12;
+    lines.forEach((line, lineIdx) => {
+      const x = column.kind === "rank" || column.kind === "model" ? column.x : right(column) - measure(line, font);
+      ctx.fillText(line, x, startBaselineY + lineIdx * COL_HEAD_LINE_H);
+    });
+  });
 
-  rows.forEach((model, index) => {
-    const y = headRule + 46 + index * layout.rowHeight + 28;
+  strokeHorizontalRule(ctx, tableLeft, tableRight, bodyTopY, EXPORT_TOKENS.rule, 1);
+
+  let rowTop = bodyTopY;
+  rowPlans.forEach(({ model, lines, rowHeight }, index) => {
+    const centerY = rowTop + rowHeight / 2;
     // The board marks rank 1, not the first row; an unranked board marks nothing.
     const top = model.rank === 1;
     if (top) {
-      ctx.fillStyle = EXPORT_TOKENS.signal;
-      ctx.fillRect(PAD - 8, y - 14, 3, 18);
+      ctx.fillStyle = EXPORT_TOKENS.surface;
+      ctx.fillRect(tableLeft, rowTop, tableRight - tableLeft, rowHeight);
     }
+
     for (const column of layout.columns) {
       if (column.kind === "rank") {
-        ctx.fillStyle = top ? EXPORT_TOKENS.signal : EXPORT_TOKENS.ink;
-        ctx.font = `13px ${EXPORT_TOKENS.mono}`;
-        ctx.fillText(model.rank == null ? "—" : String(model.rank).padStart(2, "0"), column.x, y);
+        const rankText = model.rank == null ? "—" : String(model.rank).padStart(2, "0");
+        ctx.fillStyle = top ? EXPORT_TOKENS.signal : EXPORT_TOKENS.ink3;
+        ctx.font = top
+          ? `italic 600 18px ${EXPORT_TOKENS.serif}`
+          : `italic 400 17px ${EXPORT_TOKENS.serif}`;
+        ctx.fillText(rankText, column.x, centerY + 6);
+        if (top) {
+          drawDiamond(ctx, column.x + 28, centerY - 6, 3.2, EXPORT_TOKENS.vermilion);
+        }
         continue;
       }
+
       if (column.kind === "model") {
+        const hasVendor = Boolean(model.vendor);
+        const nameBlockH = lines.length * MODEL_LINE_H + (hasVendor ? 15 : 0);
+        const nameFirstY = centerY - nameBlockH / 2 + 13;
         ctx.fillStyle = EXPORT_TOKENS.ink;
-        ctx.font = `14px ${EXPORT_TOKENS.sans}`;
-        ctx.fillText(model.name, column.x, y);
+        ctx.font = modelFont;
+        lines.forEach((line, lineIdx) => {
+          ctx.fillText(line, column.x, nameFirstY + lineIdx * MODEL_LINE_H);
+        });
+        if (hasVendor) {
+          ctx.fillStyle = EXPORT_TOKENS.ink3;
+          ctx.font = `400 11.5px ${EXPORT_TOKENS.sans}`;
+          ctx.fillText(
+            truncateText(model.vendor, Math.max(80, column.width - 24), ctx.font, measure),
+            column.x,
+            nameFirstY + lines.length * MODEL_LINE_H + 1,
+          );
+        }
         continue;
       }
-      // The composite is a weight average, not a board column with a range, so
-      // the board never tones it either.
+
+      // Composite score pairs bold right-anchored numerals with a thin progress rule.
       if (column.kind === "score") {
-        drawValue(ctx, column, y, formatDisplayScore(model.score, display, displays.compositeRange, displays.compositeMax), null);
+        const scoreText = formatDisplayScore(model.score, display, displays.compositeRange, displays.compositeMax);
+        const scoreFont = `600 18.5px ${EXPORT_TOKENS.num}`;
+        ctx.font = scoreFont;
+        const scoreW = measure(scoreText, scoreFont);
+        const rightAnchor = right(column);
+        ctx.fillStyle = model.score == null ? EXPORT_TOKENS.ink3 : EXPORT_TOKENS.ink;
+        ctx.fillText(scoreText, rightAnchor - scoreW, model.score == null ? centerY + 5 : centerY + 2);
+        if (model.score != null) {
+          const trackW = 58;
+          const trackX = rightAnchor - trackW;
+          const trackY = centerY + 9;
+          const pct = Math.max(
+            0,
+            Math.min(100, barPercent(model.score, display, displays.compositeRange, displays.compositeMax)),
+          );
+          ctx.fillStyle = EXPORT_TOKENS.rule;
+          ctx.fillRect(trackX, trackY, trackW, 2);
+          ctx.fillStyle = top ? EXPORT_TOKENS.vermilion : EXPORT_TOKENS.ink;
+          ctx.fillRect(trackX, trackY, (trackW * pct) / 100, 2);
+        }
         continue;
       }
+
       if (column.kind === "group" && column.group) {
         const cell = displays.groups.get(column.group.name);
         const value = groupValue(column.group, model.scores, baselines, model.skips, rankings.dimensions);
-        drawValue(ctx, column, y, formatDisplayScore(value, display, cell?.range, cell?.max, formatDimension), toneOf(value, cell?.range ?? null));
+        drawValue(
+          ctx,
+          column,
+          centerY,
+          formatDisplayScore(value, display, cell?.range, cell?.max, formatDimension),
+          toneOf(value, cell?.range ?? null),
+        );
         continue;
       }
+
       if (column.kind === "dimension" && column.dimension) {
         if (model.skips.includes(column.dimension.id)) {
+          const skipFont = `500 11.5px ${EXPORT_TOKENS.sans}`;
+          ctx.font = skipFont;
           ctx.fillStyle = EXPORT_TOKENS.ink3;
-          ctx.font = `11px ${EXPORT_TOKENS.mono}`;
-          ctx.fillText("Skip", right(column) - ctx.measureText("Skip").width, y);
+          ctx.fillText("Skip", right(column) - measure("Skip", skipFont), centerY + 4);
           continue;
         }
         const cell = displays.dimensions.get(column.dimension.id);
         const value = model.scores[String(column.dimension.id)];
-        drawValue(ctx, column, y, formatDisplayScore(value, display, cell?.range, cell?.max, formatDimension), toneOf(value, cell?.range ?? null));
+        drawValue(
+          ctx,
+          column,
+          centerY,
+          formatDisplayScore(value, display, cell?.range, cell?.max, formatDimension),
+          toneOf(value, cell?.range ?? null),
+        );
       }
     }
-    ctx.strokeStyle = EXPORT_TOKENS.rule;
-    ctx.beginPath();
-    ctx.moveTo(0, y + 14);
-    ctx.lineTo(layout.width, y + 14);
-    ctx.stroke();
+
+    rowTop += rowHeight;
+    if (index < rowPlans.length - 1) {
+      strokeHorizontalRule(ctx, tableLeft, tableRight, rowTop, EXPORT_TOKENS.rule, 1);
+    }
   });
 
-  ctx.strokeStyle = EXPORT_TOKENS.ink;
-  ctx.beginPath();
-  ctx.moveTo(0, height - 40);
-  ctx.lineTo(layout.width, height - 40);
-  ctx.stroke();
-  ctx.fillStyle = EXPORT_TOKENS.ink3;
-  ctx.font = `10px ${EXPORT_TOKENS.mono}`;
-  ctx.fillText(
-    `导出时间 ${now.toISOString().slice(0, 10)} · ${displayScoreLabel(display, "加权平均", "相对强度", "最高分占比")}`,
-    PAD,
-    height - 18,
+  // Quiet closing hairline rule & minimal footer.
+  const footerRuleY = height - FOOTER_HEIGHT;
+  strokeHorizontalRule(ctx, tableLeft, tableRight, footerRuleY, EXPORT_TOKENS.rule, 1);
+  const footFont = `11px ${EXPORT_TOKENS.sans}`;
+  drawEditorialMeta(
+    ctx,
+    [
+      formatExportDate(now),
+      displayScoreLabel(display, "加权平均", "相对强度", "最高分占比"),
+    ],
+    tableLeft,
+    height - 23,
+    footFont,
+    tableRight - tableLeft,
+    measure,
   );
 }
 

@@ -1,14 +1,14 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import type { RankingModel, Rankings } from "../api/types";
 import { filterModelsByQuery, formatScore } from "../domain/ranking";
-import type { GeminiExportPalette } from "../lib/exportGeminiImage";
+import type { ScorecardExportPalette } from "../lib/exportScorecardImage";
 import { displayScoreLabel, type ScoreDisplayMode } from "../lib/scoreEmphasis";
 import {
-  createInitialGeminiSelection,
-  MAX_GEMINI_MODELS,
-  moveGeminiModel,
-  setGeminiFocus,
-  toggleGeminiModel,
+  createInitialScorecardSelection,
+  MAX_SCORECARD_MODELS,
+  moveScorecardModel,
+  setScorecardFocus,
+  toggleScorecardModel,
   type BoardExportMode,
   type BoardExportState,
 } from "./boardExportState";
@@ -31,18 +31,18 @@ interface BoardExportDialogProps {
   onRetryAdminRankings: () => void;
   exporting: boolean;
   onExportBoard: () => Promise<boolean> | boolean;
-  onExportGemini: (options: {
+  onExportScorecard: (options: {
     rankings: Rankings;
     selectedSlugs: string[];
     focusSlug: string | null;
-    palette: GeminiExportPalette;
+    palette: ScorecardExportPalette;
   }) => Promise<boolean> | boolean;
   onClose: () => void;
 }
 
 /**
  * Admin-only export configuration modal supporting either the standard public
- * board PNG or a Gemini-style benchmark comparison chart with hidden models.
+ * board PNG or a model scorecard comparison chart with hidden models.
  */
 export function BoardExportDialog({
   open,
@@ -56,12 +56,12 @@ export function BoardExportDialog({
   onRetryAdminRankings,
   exporting,
   onExportBoard,
-  onExportGemini,
+  onExportScorecard,
   onClose,
 }: BoardExportDialogProps) {
   const titleId = useId();
   const [mode, setMode] = useState<BoardExportMode>("board");
-  const [palette, setPalette] = useState<GeminiExportPalette>("google");
+  const [palette, setPalette] = useState<ScorecardExportPalette>("google");
   const [selection, setSelection] = useState<BoardExportState | null>(null);
   const [search, setSearch] = useState("");
 
@@ -78,7 +78,7 @@ export function BoardExportDialog({
   // parent re-renders never clobber edits already made inside the modal.
   useEffect(() => {
     if (open && adminRankings && selection === null) {
-      setSelection(createInitialGeminiSelection(adminRankings.models, compareSlugs));
+      setSelection(createInitialScorecardSelection(adminRankings.models, compareSlugs));
     }
   }, [open, adminRankings, selection, compareSlugs]);
 
@@ -111,7 +111,7 @@ export function BoardExportDialog({
       ? selection.focusSlug
       : null;
 
-  const atLimit = selectedSlugs.length >= MAX_GEMINI_MODELS;
+  const atLimit = selectedSlugs.length >= MAX_SCORECARD_MODELS;
 
   const filteredModels = useMemo(() => filterModelsByQuery(adminModels, search), [adminModels, search]);
 
@@ -138,7 +138,7 @@ export function BoardExportDialog({
       return;
     }
     if (!adminRankings) return;
-    const ok = await onExportGemini({
+    const ok = await onExportScorecard({
       rankings: adminRankings,
       selectedSlugs: selectedModels.map((model) => model.slug),
       focusSlug: activeFocusSlug,
@@ -169,7 +169,7 @@ export function BoardExportDialog({
     footStatusText = "未选择模型，禁止导出";
     footWarn = true;
   } else {
-    footStatusText = `已选 ${selectedModels.length} / ${MAX_GEMINI_MODELS} · ${
+    footStatusText = `已选 ${selectedModels.length} / ${MAX_SCORECARD_MODELS} · ${
       activeFocusSlug ? "焦点置首列" : "无焦点均等"
     }`;
   }
@@ -202,11 +202,11 @@ export function BoardExportDialog({
             <button
               type="button"
               disabled={exporting}
-              aria-pressed={mode === "gemini"}
-              className={`${styles.segBtn} ${mode === "gemini" ? styles.segBtnActive : ""}`}
-              onClick={() => setMode("gemini")}
+              aria-pressed={mode === "scorecard"}
+              className={`${styles.segBtn} ${mode === "scorecard" ? styles.segBtnActive : ""}`}
+              onClick={() => setMode("scorecard")}
             >
-              Gemini 跑分对比图
+              模型卡跑分
             </button>
           </div>
         </div>
@@ -231,19 +231,19 @@ export function BoardExportDialog({
               <div className={styles.noticeBanner} role="status">
                 {publicRankings.dimensions.length === 0
                   ? "当前期次暂无可用指标维度，无法导出图片。"
-                  : "当前期次暂无公开可见模型，无法导出原始全表图；可切换至「Gemini 跑分对比图」选取隐藏模型导出。"}
+                  : "当前期次暂无公开可见模型，无法导出原始全表图；可切换至「模型卡跑分」选取隐藏模型导出。"}
               </div>
             ) : null}
           </div>
         ) : (
-          <div className={styles.geminiPanel}>
+          <div className={styles.scorecardPanel}>
             {adminLoading && !adminRankings ? (
               <PageLoading label="正在加载含隐藏模型快照" />
             ) : adminError && !adminRankings ? (
               <ErrorState error={adminError} onRetry={onRetryAdminRankings} />
             ) : adminRankings ? (
               adminRankings.dimensions.length === 0 ? (
-                <div className={styles.emptyList}>当前期次暂无可用数值指标维度，无法导出跑分对比图。</div>
+                <div className={styles.emptyList}>当前期次暂无可用数值指标维度，无法导出模型卡跑分。</div>
               ) : (
                 <>
                   <div className={styles.sectionBlock}>
@@ -256,7 +256,7 @@ export function BoardExportDialog({
                             className={styles.clearFocusBtn}
                             disabled={exporting}
                             onClick={() =>
-                              setSelection((prev) => (prev ? setGeminiFocus(prev, null) : prev))
+                              setSelection((prev) => (prev ? setScorecardFocus(prev, null) : prev))
                             }
                           >
                             清空焦点
@@ -268,8 +268,8 @@ export function BoardExportDialog({
                           }`}
                         >
                           {atLimit
-                            ? `${selectedModels.length} / ${MAX_GEMINI_MODELS}（已达上限）`
-                            : `${selectedModels.length} / ${MAX_GEMINI_MODELS}`}
+                            ? `${selectedModels.length} / ${MAX_SCORECARD_MODELS}（已达上限）`
+                            : `${selectedModels.length} / ${MAX_SCORECARD_MODELS}`}
                         </span>
                       </div>
                     </div>
@@ -298,7 +298,7 @@ export function BoardExportDialog({
                                   className={`${styles.focusBtn} ${isFocus ? styles.focusBtnActive : ""}`}
                                   onClick={() =>
                                     setSelection((prev) =>
-                                      prev ? setGeminiFocus(prev, isFocus ? null : model.slug) : prev,
+                                      prev ? setScorecardFocus(prev, isFocus ? null : model.slug) : prev,
                                     )
                                   }
                                 >
@@ -315,7 +315,7 @@ export function BoardExportDialog({
                                     (activeFocusSlug !== null && idx === 1)
                                   }
                                   onClick={() =>
-                                    setSelection((prev) => (prev ? moveGeminiModel(prev, model.slug, -1) : prev))
+                                    setSelection((prev) => (prev ? moveScorecardModel(prev, model.slug, -1) : prev))
                                   }
                                 >
                                   <Icon name="arrowUp" size={12} />
@@ -326,7 +326,7 @@ export function BoardExportDialog({
                                   aria-label={`后移 ${model.name}`}
                                   disabled={exporting || isFocus || idx === selectedModels.length - 1}
                                   onClick={() =>
-                                    setSelection((prev) => (prev ? moveGeminiModel(prev, model.slug, 1) : prev))
+                                    setSelection((prev) => (prev ? moveScorecardModel(prev, model.slug, 1) : prev))
                                   }
                                 >
                                   <Icon name="arrowDown" size={12} />
@@ -337,7 +337,7 @@ export function BoardExportDialog({
                                   aria-label={`移除 ${model.name}`}
                                   disabled={exporting}
                                   onClick={() =>
-                                    setSelection((prev) => (prev ? toggleGeminiModel(prev, model.slug) : prev))
+                                    setSelection((prev) => (prev ? toggleScorecardModel(prev, model.slug) : prev))
                                   }
                                 >
                                   <Icon name="close" size={12} />
@@ -385,7 +385,7 @@ export function BoardExportDialog({
                               aria-pressed={checked}
                               className={`${styles.candidateItem} ${checked ? styles.candidateSelected : ""}`}
                               onClick={() =>
-                                setSelection((prev) => (prev ? toggleGeminiModel(prev, model.slug) : prev))
+                                setSelection((prev) => (prev ? toggleScorecardModel(prev, model.slug) : prev))
                               }
                             >
                               <span className={styles.checkBox} aria-hidden="true">

@@ -123,15 +123,22 @@ function RouteError() {
 }
 
 const demoRoutes = import.meta.env.DEV
-  ? [
-      { path: "/__demo/board", element: <Rankings /> },
-      { path: "/__demo/axis", element: <Rankings /> },
-      { path: "/__demo/detail/:slug", element: <LazyPage><ModelDetail /></LazyPage> },
-      { path: "/__demo/compare", element: <LazyPage><Compare /></LazyPage> },
-      { path: "/__demo/settings", element: <LazyPage><Settings /></LazyPage> },
-      { path: "/__demo/workbench", element: <LazyPage><Workbench /></LazyPage> },
-      { path: "/__demo/workbench/dimensions/:dimensionId", element: <LazyPage><DimensionAxis /></LazyPage> },
-    ]
+  ? (() => {
+      const ExportDemo = lazy(() => import("./pages/ExportDemo").then((m) => ({ default: m.ExportDemo })));
+      return [
+        { path: "/__demo/board", element: <Rankings /> },
+        { path: "/__demo/axis", element: <Rankings /> },
+        { path: "/__demo/detail/:slug", element: <LazyPage><ModelDetail /></LazyPage> },
+        { path: "/__demo/compare", element: <LazyPage><Compare /></LazyPage> },
+        { path: "/__demo/settings", element: <LazyPage><Settings /></LazyPage> },
+        { path: "/__demo/workbench", element: <LazyPage><Workbench /></LazyPage> },
+        { path: "/__demo/workbench/dimensions/:dimensionId", element: <LazyPage><DimensionAxis /></LazyPage> },
+        { path: "/__demo/export/board", element: <LazyPage><ExportDemo kind="board" /></LazyPage> },
+        { path: "/__demo/export/axis", element: <LazyPage><ExportDemo kind="axis" /></LazyPage> },
+        { path: "/__demo/export/scorecard-project", element: <LazyPage><ExportDemo kind="scorecard-project" /></LazyPage> },
+        { path: "/__demo/export/scorecard-google", element: <LazyPage><ExportDemo kind="scorecard-google" /></LazyPage> },
+      ];
+    })()
   : [];
 
 const router = createBrowserRouter([
